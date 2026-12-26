@@ -43,6 +43,13 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            // Capture the resolved test runtime, including Android resources.
+            // The offline runner must not depend on Gradle worker temp files.
+            doFirst {
+                def target = new File(rootProject.projectDir, '../.toolchain/studio-classpath.txt')
+                target.parentFile.mkdirs()
+                target.setText(classpath.asPath, 'UTF-8')
+            }
             systemProperty 'telegram.renderer.offline', 'true'
             systemProperty 'renderer.batch', project.findProperty('rendererBatch') ?: 'false'
             systemProperty 'renderer.chrome', project.findProperty('rendererChrome') ?: 'false'
@@ -188,3 +195,4 @@ shutil.copyfile(ROOT / "fixture/KeyboardLayerInput.java", dest.with_name("Keyboa
 shutil.copyfile(ROOT / "fixture/KeyboardCaptureLayer.java", dest.with_name("KeyboardCaptureLayer.java"))
 
 shutil.copyfile(ROOT / "fixture/FlorisBoardMotion.java", dest.with_name("FlorisBoardMotion.java"))
+shutil.copyfile(ROOT / "fixture/StudioPlan.java", dest.with_name("StudioPlan.java"))

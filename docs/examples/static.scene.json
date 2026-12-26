@@ -1,0 +1,18 @@
+{
+  "schema": "scene.v1",
+  "id": "star",
+  "purpose": "private-demo",
+  "participants": [
+    { "id": "mira", "name": "Мира" },
+    { "id": "sasha", "name": "Саша" }
+  ],
+  "selfId": "sasha",
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 24, "durationMs": 5500 },
+  "keyboard": { "mode": "static", "asset": "generic-ru@1", "replyIds": ["reply"], "leadMs": 1100 },
+  "events": [
+    { "id": "start", "kind": "message", "senderId": "mira", "atMs": 100, "chatTime": "21:45", "text": "Видишь звёзды?" },
+    { "id": "reply", "kind": "message", "senderId": "sasha", "atMs": 1850, "chatTime": "21:45", "text": "Вижу одну!" },
+    { "id": "gift", "kind": "gift", "senderId": "sasha", "atMs": 2500, "chatTime": "21:46", "asset": "star-demo@1" },
+    { "id": "end", "kind": "message", "senderId": "mira", "atMs": 4400, "chatTime": "21:47", "text": "Теперь и я вижу" }
+  ]
+}

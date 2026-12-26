@@ -97,7 +97,11 @@ public final class KeyboardLayerInput {
     }
 
     public void draw(Canvas canvas,long mediaMs){
-        Bitmap active=motion==null?bitmap:motion.frameAt(Math.max(0,Math.min(mediaMs-400L,motion.durationMs)));
+        draw(canvas,mediaMs,400L);
+    }
+
+    public void draw(Canvas canvas,long mediaMs,long offset){
+        Bitmap active=motion==null?bitmap:motion.frameAt(Math.max(0,Math.min(mediaMs-offset,motion.durationMs)));
         canvas.drawBitmap(active,null,rect,paint);
         if(!includedNav){
             // For a crop without a nav bar, preserve only a neutral sampled

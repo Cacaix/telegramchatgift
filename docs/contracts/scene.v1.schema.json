@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:telegramchat:scene:v1",
+  "title": "TelegramChat · постановочная сцена v1",
+  "description": "Форма входа для планирования. Уникальность идентификаторов, время, наличие ресурсов и соответствие трассе проверяются отдельно.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "purpose", "selfId", "participants", "output", "keyboard", "events"],
+  "properties": {
+    "schema": { "const": "scene.v1" },
+    "id": { "$ref": "#/$defs/id" },
+    "purpose": { "enum": ["private-demo", "public-demo"] },
+    "selfId": { "$ref": "#/$defs/id" },
+    "participants": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "name": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "fps", "durationMs"],
+      "properties": {
+        "profile": { "const": "android-xhdpi-dark-v1" },
+        "fps": { "enum": [24, 30] },
+        "durationMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
+      }
+    },
+    "keyboard": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "off" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "asset", "replyIds", "leadMs"],
+          "properties": {
+            "mode": { "const": "static" },
+            "asset": { "$ref": "#/$defs/asset" },
+            "replyIds": { "$ref": "#/$defs/replyIds" },
+            "leadMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "asset", "replyIds", "offsetMs"],
+          "properties": {
+            "mode": { "const": "replay" },
+            "asset": { "$ref": "#/$defs/asset" },
+            "replyIds": { "$ref": "#/$defs/replyIds" },
+            "offsetMs": { "$ref": "#/$defs/time" }
+          }
+        }
+      ]
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "senderId", "atMs", "chatTime"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "kind": { "enum": ["message", "gift"] },
+          "senderId": { "$ref": "#/$defs/id" },
+          "atMs": { "$ref": "#/$defs/time" },
+          "chatTime": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "maxLength": 5 },
+          "text": { "$ref": "#/$defs/text" },
+          "asset": { "$ref": "#/$defs/asset" }
+        },
+        "oneOf": [
+          { "properties": { "kind": { "const": "message" }, "text": true, "asset": false }, "required": ["text"] },
+          { "properties": { "kind": { "const": "gift" }, "asset": true, "text": false }, "required": ["asset"] }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "not": { "pattern": "[\\r\\n]" } },
+    "text": { "type": "string", "pattern": "\\S" },
+    "asset": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}@[1-9][0-9]{0,63}$", "not": { "pattern": "[\\r\\n]" } },
+    "time": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "replyIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+  }
+}

@@ -62,7 +62,8 @@ public final class RecordingGiftInput {
             if(!seen.contains("getFile")||!seen.contains(collectible?"getUniqueGift":"getAvailableGifts"))
                 throw new IllegalArgumentException("Missing official Bot API catalog/download provenance");
         }
-        catalogStars=(publicMirrorDemo||officialBotDemo)&&!collectible?evidence.getInt("catalog_stars"):apiFixtureDemo&&!collectible?m.optInt("stars",15):0;
+        catalogStars=collectible ? 0 : (publicMirrorDemo||officialBotDemo)
+            ? evidence.getInt("catalog_stars") : m.optInt("stars",15);
         if((publicMirrorDemo||officialBotDemo)&&!collectible&&(catalogStars<1||catalogStars>100000))
             throw new IllegalArgumentException("Missing verified regular gift catalog price");
         if(publicMirrorDemo&&!collectible&&!evidence.getString("catalog_gift_id").matches("[0-9]{1,20}"))

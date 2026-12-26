@@ -1,0 +1,31 @@
+{
+  "schema": "scene.v1",
+  "id": "floris-three-replies",
+  "purpose": "private-demo",
+  "participants": [
+    { "id": "sasha", "name": "Саша" },
+    { "id": "mira", "name": "Мира" }
+  ],
+  "selfId": "sasha",
+  "output": {
+    "profile": "android-xhdpi-dark-v1",
+    "fps": 30,
+    "durationMs": 10500
+  },
+  "keyboard": {
+    "mode": "replay",
+    "asset": "floris-ru-full@1",
+    "offsetMs": 400,
+    "replyIds": ["m2", "m4", "m6"]
+  },
+  "events": [
+    { "id": "m1", "kind": "message", "senderId": "mira",  "atMs": 240,  "chatTime": "19:01", "text": "Начнём демонстрацию?" },
+    { "id": "m2", "kind": "message", "senderId": "sasha", "atMs": 1400, "chatTime": "19:02", "text": "да" },
+    { "id": "m3", "kind": "message", "senderId": "mira",  "atMs": 1800, "chatTime": "19:03", "text": "Подготовила подарок для примера." },
+    { "id": "m4", "kind": "message", "senderId": "sasha", "atMs": 3500, "chatTime": "19:04", "text": "спс" },
+    { "id": "m5", "kind": "message", "senderId": "mira",  "atMs": 3900, "chatTime": "19:05", "text": "А это финальный вариант." },
+    { "id": "m6", "kind": "message", "senderId": "sasha", "atMs": 5600, "chatTime": "19:06", "text": "рад" },
+    { "id": "g1", "kind": "gift",    "senderId": "sasha", "atMs": 6550, "chatTime": "19:07", "asset": "moon-demo@1" },
+    { "id": "m8", "kind": "message", "senderId": "mira",  "atMs": 8900, "chatTime": "19:08", "text": "Эти цвета невероятные" }
+  ]
+}

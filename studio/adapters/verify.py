@@ -1,0 +1,309 @@
+"""Independent, streaming checks over decoded output. No asserts in acceptance code."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import selectors
+import subprocess as sp
+import time
+from collections import defaultdict
+from fractions import Fraction
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+from studio.errors import Problem
+from studio.wire import Snapshot, digest
+
+from .native import environment, process
+
+LABEL_BOX = (252, 108, 440, 140)
+LABEL_SHA = "6457da0ea79b1ac25f32c77bbea13573e659fe6080473bc2e688ce32eb41ad7c"
+
+
+def fail(message, code="VIDEO_INVALID"):
+    raise Problem(code, message, stage="verify", exit_code=4)
+
+
+def reference_label() -> Image.Image:
+    try:
+        data = (Path(__file__).resolve().parents[1] / "resources/label.gray").read_bytes()
+    except OSError:
+        fail("Нет эталона пометки.", "CHECK_UNAVAILABLE")
+    if digest(data) != LABEL_SHA:
+        fail("Эталон пометки изменён.", "CHECK_UNAVAILABLE")
+    return Image.frombytes("L", (188, 32), data)
+
+
+def label_error(frame: Image.Image, ref: Image.Image) -> float:
+    actual = frame.crop(LABEL_BOX).convert("L")
+    # Compare each letter band as well as the entire subtitle. A replacement
+    # colored bar, blank frame or an erased part of the text must not pass.
+    diff = ImageChops.difference(actual, ref)
+    return max(ImageStat.Stat(diff.crop((x, 0, x + 16, 32))).mean[0] for x in range(0, 173, 12))
+
+
+def check_stream(probe, plan):
+    try:
+        tracks = probe["streams"]
+        video = tracks[0]
+        fps = plan["output"]["fps"]
+        duration = Fraction(probe["format"]["duration"])
+        expected = Fraction(plan["frameCount"], fps)
+        ok = (
+            len(tracks) == 1
+            and video["codec_name"] == "h264"
+            and video["codec_type"] == "video"
+            and (video["width"], video["height"]) == (720, 1600)
+            and Fraction(video["avg_frame_rate"]) == fps
+            and Fraction(video["r_frame_rate"]) == fps
+            and "mp4" in probe["format"]["format_name"].split(",")
+            and abs(duration - expected) <= Fraction(1, fps)
+        )
+    except (KeyError, TypeError, IndexError, ValueError, ZeroDivisionError):
+        ok = False
+    if not ok:
+        fail("Видеодорожки, частота, размер или длительность расходятся с планом.")
+    return {
+        "container": "mp4",
+        "width": 720,
+        "height": 1600,
+        "codec": "h264",
+        "fps": fps,
+        "durationMs": round(duration * 1000),
+        "audioStreams": 0,
+    }
+
+
+def check_observations(stats: dict, snapshot: Snapshot):
+    plan = snapshot.read()
+    rows = plan["events"]
+    expected = [
+        (
+            e["id"],
+            e["localRowId"],
+            e["firstFrame"],
+            e["senderId"] == plan["selfId"],
+            "ChatMessageCell" if e["kind"] == "message" else "ChatActionCell",
+        )
+        for e in rows
+    ]
+    actual = [
+        (e["id"], e["localRowId"], e["firstFrame"], e["outgoing"], e["component"]) for e in stats["events"]
+    ]
+    drafts = [{"atMs": d["atMs"], "cursorUtf16": d["cursorUtf16"]} for d in plan["draftChanges"]]
+    media = [{k: a[k] for k in ("ref", "kind", "files")} for a in plan["assets"]]
+    if (
+        expected != actual
+        or stats["planDigest"] != snapshot.sha
+        or stats["frames"] != plan["frameCount"]
+        or stats["missed"] != 0
+        or stats["drafts"] != drafts
+        or stats["assets"] != media
+        or stats["animatorMs"] != plan["enterMs"]
+        or stats["pixelFormat"] != "bgra"
+        or stats["animator"] != "ChatListItemAnimator"
+        or stats["composer"] != "ChatActivityEnterView"
+    ):
+        fail("Наблюдения нативного хоста не совпали с планом.")
+    if {r["id"] for r in rows if r["kind"] == "gift"} != set(stats["gifts"]):
+        fail("Неполный список областей подарков.")
+
+
+def _distance(a, b):
+    return ImageStat.Stat(ImageChops.difference(a, b)).rms[0]
+
+
+class Motion:
+    """Track only the artwork rectangle, in local card coordinates."""
+
+    def __init__(self, stats, plan):
+        self.by_frame = defaultdict(list)
+        self.samples = {name: [] for name in stats["gifts"]}
+        self.minimum = plan["checks"]["minMotionSamples"]
+        for name, entries in stats["gifts"].items():
+            e = next(row for row in plan["events"] if row["id"] == name)
+            last = -1
+            for sample in entries:
+                k = sample["frame"]
+                if (
+                    k <= last
+                    or k >= plan["frameCount"]
+                    or k * 1000 // plan["output"]["fps"] < e["atMs"] + plan["enterMs"]
+                ):
+                    fail("Некорректный момент проверки подарка.")
+                last = k
+                self.by_frame[k].append((name, sample))
+
+    def observe(self, frame, image):
+        for name, sample in self.by_frame.get(frame, ()):
+            x, y, w, h = (sample[k] for k in ("x", "y", "w", "h"))
+            if x < 0 or y < 0 or min(w, h) < 24 or x + w > 720 or y + h > 1600:
+                fail("Область модели вне кадра.")
+            actual = (
+                image.crop((x, y, x + w, y + h)).resize((24, 24), Image.Resampling.BILINEAR).convert("L")
+            )
+            native = Image.frombytes("L", (24, 24), base64.b64decode(sample["luma"], validate=True))
+            self.samples[name].append((native, actual))
+
+    def finish(self):
+        results = {}
+        for name, samples in self.samples.items():
+            selected = []
+            for ref, actual in samples:
+                if all(
+                    _distance(prior, ref) > 2.0 and _distance(prev, actual) > 1.3
+                    for prior, prev in selected
+                ):
+                    selected.append((ref, actual))
+            if len(selected) < self.minimum:
+                fail("Не подтверждено движение модели подарка.", "MOTION_MISSING")
+            # Compression changes colors. Compare signed changes relative to the
+            # same card's first sample to reject unrelated or frozen motion.
+            origin, decoded = selected[0]
+            alignments = []
+            for ref, actual in selected[1:]:
+                a = [a - b for a, b in zip(ref.tobytes(), origin.tobytes(), strict=True)]
+                b = [a - b for a, b in zip(actual.tobytes(), decoded.tobytes(), strict=True)]
+                norm = (sum(x * x for x in a) * sum(y * y for y in b)) ** 0.5
+                alignments.append(sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0)
+            aligned = sum(c > 0.42 for c in alignments)
+            if aligned < self.minimum - 1:
+                fail("Движение модели не совпадает с нативной отрисовкой.", "MOTION_MISSING")
+            results[name] = {"distinct": len(selected), "aligned": aligned + 1}
+        return results or "not_applicable"
+
+
+def _contact_indices(plan):
+    fps, count = plan["output"]["fps"], plan["frameCount"]
+    goals = {0, count - 1}
+    for e in plan["events"]:
+        goals.add(min(count - 1, e["firstFrame"] + (fps * 3 + 9) // 10))
+        if e["kind"] == "gift":
+            goals.add(min(count - 1, e["firstFrame"] + fps // 8))
+    for d in plan["draftChanges"]:
+        if d["text"]:
+            goals.add((d["atMs"] * fps + 999) // 1000)
+    ordered = sorted(goals)
+    if len(ordered) > 16:
+        ordered = [ordered[round(i * (len(ordered) - 1) / 15)] for i in range(16)]
+    return ordered
+
+
+def _frames(stream, timeout):
+    size = 720 * 1600 * 3
+    deadline = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        selector.register(stream, selectors.EVENT_READ)
+        while True:
+            data = bytearray()
+            while len(data) < size:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    fail("Истекло время декодирования.", "STAGE_TIMEOUT")
+                chunk = os.read(stream.fileno(), min(262144, size - len(data)))
+                if not chunk:
+                    if data:
+                        fail("Декодирован неполный кадр.")
+                    return
+                data.extend(chunk)
+            yield Image.frombytes("RGB", (720, 1600), bytes(data))
+
+
+class OutputVerifier:
+    def __init__(self, host):
+        self.host = host
+
+    def verify(self, folder: Path, snapshot: Snapshot, observations: dict, lease: int, *, contact=True):
+        folder = folder.resolve()
+        plan = snapshot.read()
+        file = folder / "video.mp4"
+        tmp = folder.parent
+        label = reference_label()
+        try:
+            check_observations(observations, snapshot)
+            motion = Motion(observations, plan)
+            probe = sp.run(
+                [
+                    self.host.guard,
+                    self.host.ffprobe,
+                    "-v",
+                    "error",
+                    "-show_streams",
+                    "-show_format",
+                    "-of",
+                    "json",
+                    file,
+                ],
+                stdout=sp.PIPE,
+                stderr=sp.DEVNULL,
+                timeout=30,
+                env=environment(tmp),
+                check=True,
+                pass_fds=(lease,),
+            )
+            video = check_stream(json.loads(probe.stdout), plan)
+            goals = _contact_indices(plan)
+            columns = min(len(goals), 4)
+            sheet = Image.new(
+                "RGB", (columns * 216, ((len(goals) + columns - 1) // columns) * 506), "#101722"
+            )
+            draw = ImageDraw.Draw(sheet)
+            command = [
+                self.host.guard,
+                self.host.ffmpeg,
+                "-loglevel",
+                "error",
+                "-xerror",
+                "-nostdin",
+                "-threads",
+                "2",
+                "-i",
+                file,
+                "-map",
+                "0:v:0",
+                "-vsync",
+                "0",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
+            ]
+            peak = 0
+            count = 0
+            with process(
+                command, stage="verify", cwd=folder, tmp=tmp, stdout=sp.PIPE, inherited=(lease,)
+            ) as decoder:
+                for i, frame in enumerate(_frames(decoder.stdout, self.host.timeout)):
+                    value = label_error(frame, label)
+                    if value > 14:
+                        fail(f"В кадре {i} не подтверждена пометка «ПОСТАНОВКА».", "LABEL_MISSING")
+                    peak = max(value, peak)
+                    motion.observe(i, frame)
+                    if contact and i in goals:
+                        k = goals.index(i)
+                        x, y = k % columns * 216, k // columns * 506
+                        sheet.paste(frame.resize((216, 480), Image.Resampling.LANCZOS), (x, y))
+                        draw.text((x + 8, y + 485), f"#{i}   {i * 1000 // video['fps']} ms", fill="white")
+                    count += 1
+                if decoder.wait(timeout=10) or count != plan["frameCount"]:
+                    fail("Число декодированных кадров не соответствует плану.")
+            result = {
+                "video": {**video, "frames": count},
+                "labelFrames": count,
+                "labelPeakMilli": round(peak * 1000),
+                "giftMotion": motion.finish(),
+                "contactFrames": goals,
+                "manualReview": "pending",
+                "automatic": "passed",
+            }
+            if contact:
+                sheet.save(folder / "contact.png")
+            return result
+        except sp.TimeoutExpired:
+            fail("Истекло время проверки файла.", "STAGE_TIMEOUT")
+        except (ValueError, KeyError, TypeError, sp.CalledProcessError, StopIteration, IndexError):
+            fail("Ошибка декодирования или неполный протокол проверки.")

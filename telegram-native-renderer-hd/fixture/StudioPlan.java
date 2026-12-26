@@ -1,0 +1,205 @@
+package org.telegram.renderer;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.ImageReceiver;
+import org.telegram.ui.Cells.ChatActionCell;
+import org.telegram.ui.Components.RLottieNative;
+
+/** A sealed, local input for the Android adapter. No catalog lookup or timing policy here. */
+final class StudioPlan {
+    record Row(String id, int localId, long at, int firstFrame, boolean outgoing,
+               int date, String text, String asset) {}
+    record Draft(long at, String text) {}
+
+    final List<Row> rows = new ArrayList<>();
+    final List<Draft> drafts = new ArrayList<>();
+    final Map<Integer, GiftTrack> gifts = new HashMap<>();
+    private final Map<String,String> manifests = new HashMap<>();
+    final Path root;
+    final String hash, selfName, otherName, keyboardManifest;
+    final int fps, frameCount, offset;
+    final long durationMs;
+    final JSONArray observed = new JSONArray();
+    final JSONArray media = new JSONArray();
+
+    static StudioPlan load() throws Exception {
+        String directory = System.getProperty("studio.input", "");
+        return directory.isEmpty() ? null : new StudioPlan(Path.of(directory).toRealPath());
+    }
+
+    private static void require(boolean ok, String message) {
+        if (!ok) throw new IllegalArgumentException(message);
+    }
+
+    private static String sha(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    }
+
+    private StudioPlan(Path root) throws Exception {
+        this.root = root;
+        byte[] raw = Files.readAllBytes(root.resolve("plan.json"));
+        hash = sha(raw);
+        require(hash.equals(System.getProperty("studio.planDigest")), "Plan digest mismatch");
+        JSONObject plan = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        JSONObject output = plan.getJSONObject("output");
+        fps = output.getInt("fps");
+        durationMs = output.getLong("durationMs");
+        frameCount = plan.getInt("frameCount");
+        require("render-plan.v1".equals(plan.getString("schema"))
+            && "studio-1.0".equals(plan.getString("compiler"))
+            && "ПОСТАНОВКА".equals(plan.getString("label"))
+            && "android-xhdpi-dark-v1".equals(output.getString("profile"))
+            && output.getInt("width") == 720 && output.getInt("height") == 1600
+            && plan.getInt("enterMs") == 250 && (fps == 24 || fps == 30)
+            && frameCount == (durationMs * fps + 999) / 1000, "Incompatible plan");
+        JSONArray assets = plan.getJSONArray("assets");
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.getJSONObject(i);
+            String base = "assets/" + i + "/";
+            JSONArray files = asset.getJSONArray("files");
+            for (int n = 0; n < files.length(); n++) {
+                JSONObject f = files.getJSONObject(n);
+                String name = f.getString("path");
+                require(name.matches("(frames/)?[a-zA-Z0-9][a-zA-Z0-9_.-]{1,140}"), "Invalid asset name");
+                Path file = root.resolve(base + name);
+                require(file.toRealPath().equals(file) && Files.isRegularFile(file)
+                    && Files.size(file) == f.getInt("size") && Files.size(file) <= 8 * 1024 * 1024
+                    && sha(Files.readAllBytes(file)).equals(f.getString("sha256")), "Corrupt material");
+            }
+            String ref = asset.getString("ref");
+            manifests.put(ref, base + "manifest.json");
+            media.put(new JSONObject().put("ref",ref).put("kind",asset.getString("kind"))
+                .put("files", files));
+        }
+        String self = plan.getString("selfId");
+        JSONArray people = plan.getJSONArray("participants");
+        int own = people.getJSONObject(0).getString("id").equals(self) ? 0 : 1;
+        selfName = people.getJSONObject(own).getString("name");
+        otherName = people.getJSONObject(1-own).getString("name");
+        JSONObject kb = plan.getJSONObject("keyboard");
+        keyboardManifest = kb.has("asset") ? manifest(kb.getString("asset")) : "";
+        offset = kb.optInt("offsetMs", 0);
+        JSONArray changes = plan.getJSONArray("draftChanges");
+        for (int i = 0; i < changes.length(); i++) {
+            JSONObject d = changes.getJSONObject(i);
+            String text = d.getString("text");
+            require(text.length() == d.getInt("cursorUtf16"), "Invalid cursor");
+            drafts.add(new Draft(d.getLong("atMs"),text));
+        }
+        JSONArray events = plan.getJSONArray("events");
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject e = events.getJSONObject(i);
+            String time = e.getString("chatTime");
+            int hour = Integer.parseInt(time.substring(0,2)), minute = Integer.parseInt(time.substring(3));
+            java.util.Calendar c = new java.util.GregorianCalendar(2025,11,25,hour,minute,0);
+            long at = e.getLong("atMs");
+            int first = e.getInt("firstFrame");
+            require(e.getInt("localRowId") == i+1 && (at*fps+999)/1000 == first && first < frameCount
+                && (i == 0 || at >= rows.get(i-1).at()+250), "Invalid row ordering");
+            rows.add(new Row(e.getString("id"), i+1, at, first, e.getString("senderId").equals(self),
+                (int)(c.getTimeInMillis()/1000), e.optString("text", ""), e.optString("asset", "")));
+        }
+        require(!rows.isEmpty(), "Empty plan");
+    }
+
+    String manifest(String ref) {
+        String path = manifests.get(ref);
+        require(path != null, "Unknown material");
+        return path;
+    }
+
+    void entered(int i, int frame, int height) throws Exception {
+        Row row = rows.get(i);
+        require(frame == row.firstFrame(), "Unexpected event at frame " + frame);
+        observed.put(new JSONObject().put("id",row.id()).put("localRowId",row.localId())
+            .put("firstFrame",frame).put("height",height).put("outgoing",row.outgoing())
+            .put("component",gifts.containsKey(i) ? "ChatActionCell" : "ChatMessageCell"));
+    }
+
+    /** Track the actual ImageReceiver bounds, including the collectible layout translation.
+     * Bounded thumbnail observations let a separate decoder distinguish model motion
+     * from unrelated keyboard or wallpaper movement and from encoder noise. */
+    static final class GiftTrack {
+        private final ChatActionCell cell;
+        private final ImageReceiver receiver;
+        private final RLottieNative decoder;
+        private final Bitmap art = Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
+        private final Bitmap thumb = Bitmap.createBitmap(24,24,Bitmap.Config.ARGB_8888);
+        private final Canvas mini = new Canvas(thumb);
+        private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final boolean collectible;
+        private int previous = -1;
+        private int lastSample = -1000;
+        final JSONArray samples = new JSONArray();
+        final String id;
+
+        GiftTrack(String id, ChatActionCell cell, ImageReceiver receiver, RecordingGiftInput gift) {
+            this.id=id;
+            this.cell=cell;
+            this.receiver=receiver;
+            collectible=gift.collectible;
+            decoder=RLottieNative.createFromRawJson(gift.animationJson);
+            require(decoder != null && decoder.getFrameCount() > 1 && decoder.getFps() > 0,
+                "Invalid native gift animation");
+            update(0);
+            receiver.setAllowStartLottieAnimation(false);
+            receiver.setImageBitmap(art);
+        }
+
+        boolean update(long elapsed) {
+            int frame = (int)((elapsed * decoder.getFps()/1000) % decoder.getFrameCount());
+            if (frame == previous) return false;
+            require(decoder.getFrame(frame,art,true) == frame, "Native model frame failed");
+            previous=frame;
+            return true;
+        }
+
+        private float translation(String field) throws Exception {
+            if (!collectible) return 0;
+            Field f=ChatActionCell.class.getDeclaredField(field);
+            f.setAccessible(true);
+            return f.getFloat(cell);
+        }
+
+        void observe(Bitmap bitmap, float rowTop, int frame, int clipTop, int bottom) throws Exception {
+            if (samples.length() >= 32 || (samples.length() >= 6 && frame-lastSample < 2)) return;
+            int x = Math.round(receiver.getImageX()+translation("starGiftLayoutX"));
+            int y = Math.round(rowTop+receiver.getImageY()+translation("starGiftLayoutY"));
+            int w = Math.round(receiver.getImageWidth()), h = Math.round(receiver.getImageHeight());
+            if (w<24 || h<24 || y<clipTop || y+h>bottom || x<0 || x+w>bitmap.getWidth()) return;
+            mini.drawBitmap(bitmap,new Rect(x,y,x+w,y+h),new Rect(0,0,24,24),filter);
+            int[] rgb=new int[24*24];
+            thumb.getPixels(rgb,0,24,0,0,24,24);
+            byte[] luma=new byte[rgb.length];
+            for(int i=0;i<rgb.length;i++) {
+                int p=rgb[i];
+                luma[i]=(byte)((77*((p>>16)&255)+150*((p>>8)&255)+29*(p&255))>>8);
+            }
+            samples.put(new JSONObject().put("frame",frame).put("x",x).put("y",y).put("w",w).put("h",h)
+                .put("luma", java.util.Base64.getEncoder().encodeToString(luma)));
+            lastSample=frame;
+        }
+
+        void close() {
+            decoder.recycle();
+            art.recycle();
+            thumb.recycle();
+        }
+    }
+}

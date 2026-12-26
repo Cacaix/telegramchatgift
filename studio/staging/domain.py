@@ -1,0 +1,212 @@
+"""Pure scene invariants and discrete media clock. No system time or I/O."""
+
+from __future__ import annotations
+
+import regex
+
+from studio.errors import Problem
+from studio.wire import Snapshot
+
+ENTER_MS = 250
+MOTION_SAMPLES = 5
+LABEL = "ПОСТАНОВКА"
+
+
+def first_frame(ms: int, fps: int) -> int:
+    return (ms * fps + 999) // 1000
+
+
+def _unique(items: list[dict], section: str) -> set[str]:
+    seen = set()
+    for i, item in enumerate(items):
+        if item["id"] in seen:
+            raise Problem(
+                "DUPLICATE_ID",
+                "Идентификаторы должны быть уникальны.",
+                field=f"/{section}/{i}/id",
+                event=item["id"] if section == "events" else None,
+            )
+        seen.add(item["id"])
+    return seen
+
+
+def freeze_scenario(scene: dict) -> Snapshot:
+    actors = _unique(scene["participants"], "participants")
+    if scene["selfId"] not in actors:
+        raise Problem("UNKNOWN_PARTICIPANT", "Неизвестный автор исходящих сообщений.", field="/selfId")
+    events = scene["events"]
+    _unique(events, "events")
+    output = scene["output"]
+    duration, fps = output["durationMs"], output["fps"]
+    count = first_frame(duration, fps)
+    earliest, clock = 0, "00:00"
+    for i, row in enumerate(events):
+        path = f"/events/{i}/"
+        if row["senderId"] not in actors:
+            raise Problem(
+                "UNKNOWN_PARTICIPANT", "Неизвестный отправитель.", field=path + "senderId", event=row["id"]
+            )
+        at = row["atMs"]
+        if at < earliest or at + ENTER_MS > duration or first_frame(at, fps) >= count:
+            raise Problem(
+                "INVALID_TIMELINE",
+                "Оставьте не менее 250 мс на вход каждой строки.",
+                field=path + "atMs",
+                event=row["id"],
+            )
+        if row["chatTime"] < clock:
+            raise Problem(
+                "INVALID_TIMELINE",
+                "Время в чате не должно убывать.",
+                field=path + "chatTime",
+                event=row["id"],
+            )
+        earliest, clock = at + ENTER_MS, row["chatTime"]
+        if row["kind"] == "gift" and first_frame(earliest, fps) + MOTION_SAMPLES > count:
+            raise Problem(
+                "MOTION_WINDOW_TOO_SHORT",
+                "После входа подарка нужно минимум пять кадров.",
+                field=path + "atMs",
+                event=row["id"],
+            )
+    _bindings(scene)
+    return Snapshot.freeze(scene)
+
+
+def _bindings(scene: dict) -> list[tuple[int, dict]]:
+    index = {e["id"]: (i, e) for i, e in enumerate(scene["events"])}
+    result = []
+    for pos, ref in enumerate(scene["keyboard"].get("replyIds", [])):
+        item = index.get(ref)
+        if (
+            not item
+            or item[1]["kind"] != "message"
+            or item[1]["senderId"] != scene["selfId"]
+            or (result and item[0] <= result[-1][0])
+        ):
+            raise Problem(
+                "DRAFT_MISMATCH",
+                "Выберите исходящие текстовые сообщения в порядке показа.",
+                field=f"/keyboard/replyIds/{pos}",
+                event=ref,
+            )
+        result.append(item)
+    return result
+
+
+def _keyboard(scene: dict, asset: dict | None) -> tuple[list[dict], list[dict]]:
+    kb = scene["keyboard"]
+    if kb["mode"] == "off":
+        return [], []
+    fps = scene["output"]["fps"]
+    metadata = asset["metadata"]
+    bindings = _bindings(scene)
+    replay = kb["mode"] == "replay"
+    offset = kb.get("offsetMs", 0)
+    if replay and len(metadata["bursts"]) != len(bindings):
+        raise Problem("DRAFT_MISMATCH", "Число ответов не совпадает с записью.", field="/keyboard/replyIds")
+    samples = [{"atMs": f["t_ms"] + offset, "sha256": f["sha256"]} for f in metadata["frames"]]
+    if first_frame(samples[-1]["atMs"], fps) >= first_frame(scene["output"]["durationMs"], fps):
+        raise Problem("INVALID_TIMELINE", "Кадры клавиатуры выходят за пределы сцены.", field="/keyboard")
+    changes = [{"atMs": 0, "text": "", "cursorUtf16": 0}]
+
+    def change(ms, text, event):
+        prev = changes[-1]
+        if text == prev["text"]:
+            return
+        if ms < prev["atMs"] or (
+            len(changes) > 1 and first_frame(ms, fps) <= first_frame(prev["atMs"], fps)
+        ):
+            raise Problem(
+                "DRAFT_UNDERSAMPLED",
+                "Два изменения ввода попадают в один кадр.",
+                field="/keyboard",
+                event=event,
+            )
+        changes.append({"atMs": ms, "text": text, "cursorUtf16": len(text.encode("utf-16-le")) // 2})
+
+    last_end = 0
+    for pos, (idx, row) in enumerate(bindings):
+        send, text, event = row["atMs"], row["text"], row["id"]
+        if replay:
+            burst = metadata["bursts"][pos]
+            start = offset + burst["start_ms"]
+            if text != burst["text"] or offset + burst["send_ms"] != send:
+                field = "text" if text != burst["text"] else "atMs"
+                raise Problem(
+                    "DRAFT_MISMATCH",
+                    "Текст или время реплики не совпадает с записью клавиатуры.",
+                    field=f"/events/{idx}/{field}",
+                    event=event,
+                )
+            values = [(offset + d["t_ms"], d["text"]) for d in burst["draft_events"]]
+        else:
+            lead = kb["leadMs"]
+            start = send - lead
+            clusters = regex.findall(r"\X", text)
+            values = (
+                (start + i * lead // len(clusters), text[: m.end()])
+                for i, m in enumerate(regex.finditer(r"\X", text))
+            )
+        if start < last_end:
+            raise Problem(
+                "INVALID_TIMELINE",
+                "Набор вышел за пределы сцены или перекрыл другой набор.",
+                field="/keyboard",
+                event=event,
+            )
+        for ms, value in values:
+            change(ms, value, event)
+        change(send, "", event)
+        last_end = send
+    return changes, samples
+
+
+def references(scene: dict) -> dict[str, str]:
+    refs = {e["asset"]: "gift" for e in scene["events"] if e["kind"] == "gift"}
+    kb = scene["keyboard"]
+    if kb["mode"] != "off":
+        if kb["asset"] in refs:
+            raise Problem(
+                "ASSET_INCOMPATIBLE",
+                "Подарок не может быть клавиатурой.",
+                stage="assets",
+                field="/keyboard/asset",
+            )
+        refs[kb["asset"]] = kb["mode"]
+    return refs
+
+
+def compile_plan(revision: Snapshot, bundle: Snapshot) -> Snapshot:
+    scene = revision.read()
+    assets = bundle.read()["assets"]
+    by_ref = {a["ref"]: a for a in assets}
+    drafts, samples = _keyboard(scene, by_ref.get(scene["keyboard"].get("asset")))
+    output = scene["output"]
+    fps = output["fps"]
+    events = [
+        {**e, "localRowId": i + 1, "firstFrame": first_frame(e["atMs"], fps)}
+        for i, e in enumerate(scene["events"])
+    ]
+    return Snapshot.freeze(
+        {
+            "schema": "render-plan.v1",
+            "compiler": "studio-1.0",
+            "sceneId": scene["id"],
+            "sceneDigest": revision.sha,
+            "bundleDigest": bundle.sha,
+            "purpose": scene["purpose"],
+            "participants": scene["participants"],
+            "selfId": scene["selfId"],
+            "label": LABEL,
+            "output": {**output, "width": 720, "height": 1600, "codec": "h264", "audioStreams": 0},
+            "frameCount": first_frame(output["durationMs"], fps),
+            "enterMs": ENTER_MS,
+            "events": events,
+            "keyboard": scene["keyboard"],
+            "draftChanges": drafts,
+            "keyboardFrames": samples,
+            "assets": assets,
+            "checks": {"labelEveryFrame": True, "minMotionSamples": MOTION_SAMPLES},
+        }
+    )

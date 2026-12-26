@@ -1,0 +1,45 @@
+# TelegramChat
+
+Локальная программа для выпуска постановочных видео с вымышленным диалогом. Задайте участников, реплики и время в JSON. Команда `studio render` выдаёт проверенный MP4, контрольные кадры и отчёт. На всех кадрах видна пометка «ПОСТАНОВКА». Программа не входит в аккаунт, не отправляет сообщения и не проводит платежи.
+
+## Быстрый запуск
+
+В подготовленном рабочем каталоге на Windows откройте PowerShell. Команды выполняются из корня проекта через Ubuntu 24.04 в WSL.
+
+```powershell
+.\studio.ps1 doctor
+.\studio.ps1 validate docs/examples/minimal.scene.json
+.\studio.ps1 render docs/examples/minimal.scene.json --key example-evening-001
+```
+
+Для сцены с подарком и записанным вводом один раз импортируйте локальные материалы.
+
+```powershell
+.\studio.ps1 import --source demo
+.\studio.ps1 plan docs/examples/floris.scene.json --json
+.\studio.ps1 render docs/examples/floris.scene.json --key example-floris-001
+```
+
+На подготовленном Linux запустите `source ~/.cache/telegramchat/venv/bin/activate` и используйте `studio` вместо `.\studio.ps1`. Для новой машины см. [установку и проверку среды](docs/implementation.md#setup).
+
+**Платформа.** Это CLI для компьютера. Сцену и план можно проверить обычным Python на Windows или Linux. Для выпуска подключён существующий движок, который воспроизводит оформление Telegram для Android. Его сборка требует Linux x86_64, JDK и Android SDK. Телефон, эмулятор и APK для пользователя не требуются. Подробнее о [выборе движка](docs/architecture/decisions.md#renderer).
+
+## Своя сцена
+
+1. Скопируйте [две реплики](docs/examples/minimal.scene.json), [статическую клавиатуру с подарком](docs/examples/static.scene.json) или [запись трёх ответов](docs/examples/floris.scene.json). В примере с записью текст и моменты отправки ответов связаны с профилем. Для произвольного диалога начните с двух реплик.
+2. Измените `participants`, `text` и `atMs`. Поле `atMs` задаёт время появления в ролике в миллисекундах, `chatTime` задаёт часы в чате. Между строками оставьте минимум 250 мс. Последняя анимация должна успеть завершиться.
+3. Запустите `validate`, затем `render` с новым ключом. Повтор того же плана с тем же ключом возвращает прежнее задание. Изменённый план с прежним ключом даёт `KEY_CONFLICT`.
+
+В конце `render` выводит ID задания и три пути. В Windows откройте `.studio\results\<ID>\` в папке проекта. Внутри лежат **video.mp4**, **contact.png** и **receipt.json**. Внешний вид и читаемость проверьте по кадрам. Команда `status <ID> --json` показывает историю, а `recover` сверяет незавершённые попытки после сбоя. Все команды используют один и тот же `--workspace`, по умолчанию `.studio`.
+
+## Документация
+
+| Задача | Документ |
+|---|---|
+| Установка, профили, диагностика и выполненные испытания | [Реализация и проверка](docs/implementation.md) |
+| Входные поля, команды и протокол | [Контракты](docs/architecture/contracts.md) · [JSON Schema](docs/contracts/scene.v1.schema.json) |
+| Устройство кода и границы модулей | [Архитектура](docs/architecture.md) · [Решения](docs/architecture/decisions.md) |
+| Что должна уметь программа | [Требования](docs/requirements.md) · [Приёмка](docs/acceptance.md) |
+| Исходная версия и совместимость | [Разбор прототипа](docs/architecture/baseline.md) · [Переход](docs/architecture/migration.md) · [Отчёт о проектировании](docs/report.md) |
+
+Дополнительные режимы доступны через прежние инструменты. См. [нативный рендерер](telegram-native-renderer-hd/README.md), [импортёр подарков](telegram-gift-importer/README.md) и [захват FlorisBoard](florisboard-native-jvm/README.md).

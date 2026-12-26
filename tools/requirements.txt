@@ -1,0 +1,9 @@
+# Linux x86_64 / CPython 3.12. Direct and transitive dependencies for the worker.
+attrs==26.1.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+pillow==13.0.0
+referencing==0.37.0
+regex==2026.12.25
+rpds-py==2026.12.2
+typing-extensions==4.16.0

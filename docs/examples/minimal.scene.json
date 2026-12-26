@@ -1,0 +1,20 @@
+{
+  "schema": "scene.v1",
+  "id": "evening",
+  "purpose": "private-demo",
+  "participants": [
+    { "id": "sasha", "name": "Саша" },
+    { "id": "mira", "name": "Мира" }
+  ],
+  "selfId": "sasha",
+  "output": {
+    "profile": "android-xhdpi-dark-v1",
+    "fps": 30,
+    "durationMs": 3000
+  },
+  "keyboard": { "mode": "off" },
+  "events": [
+    { "id": "m1", "kind": "message", "senderId": "mira", "atMs": 250, "chatTime": "19:00", "text": "Идём на каток?" },
+    { "id": "m2", "kind": "message", "senderId": "sasha", "atMs": 1500, "chatTime": "19:00", "text": "Да, через час!" }
+  ]
+}

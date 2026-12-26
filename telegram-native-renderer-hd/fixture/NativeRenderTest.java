@@ -123,9 +123,13 @@ public class NativeRenderTest {
     }
 
     private static ChatMessageCell bubble(Context context, String text, boolean outgoing, int id) throws Exception {
+        return bubble(context, text, outgoing, id, 1766660400 + id * 60);
+    }
+
+    private static ChatMessageCell bubble(Context context, String text, boolean outgoing, int id, int date) throws Exception {
         TLRPC.TL_message message = new TLRPC.TL_message();
         message.id = id;
-        message.date = 1766660400 + id * 60;
+        message.date = date;
         message.message = text;
         message.from_id = peer(outgoing ? SELF : OTHER);
         message.peer_id = peer(outgoing ? OTHER : SELF);
@@ -231,6 +235,22 @@ public class NativeRenderTest {
             }
         }
         assertTrue("Telegram strings weren't loaded", translations.size() > 2000);
+        if (System.getProperty("studio.input") != null) {
+            translations.put("Gift2UniqueTitle", "Отправитель · %s");
+            translations.put("Gift2ActionTitle", "Отправитель ·");
+            translations.put("Gift2ActionTitleTo", "Получатель ·");
+            translations.put("Gift2AttributeModel", "Модель");
+            translations.put("Gift2AttributeBackdrop", "Фон");
+            translations.put("Gift2AttributeSymbol", "Узор");
+            translations.put("Gift2UniqueRibbon", "демо");
+            translations.put("Gift2UniqueView", "Смотреть");
+            translations.put("ActionGiftStarsView", "Смотреть");
+            translations.put("Gift2ActionOutInfoNoConvert", "Получатель · **%s**");
+            translations.put("Gift2ActionBotInfo", "Демонстрация подарка");
+            for (String form : new String[]{"one","two","few","many","other","zero"}) {
+                translations.put("Gift2ActionInfo_"+form, "Демонстрация подарка");
+            }
+        }
         setField(Localization.class,null,"rawResBindings",ids);
         Localization localized = new Localization.Builder().addLocalization(translations).build();
         var controller = LocaleController.getInstance();
@@ -356,14 +376,18 @@ public class NativeRenderTest {
     }
 
     private static ChatActionCell gift(Context context, Scene scene, int index,RecordingGiftInput imported) {
+        return gift(context, scene, index, imported, null);
+    }
+
+    private static ChatActionCell gift(Context context, Scene scene, int index, RecordingGiftInput imported, StudioPlan.Row row) {
         TLRPC.TL_messageService service = new TLRPC.TL_messageService();
-        service.id = 3;
-        service.date = 1766660400 + 180;
+        service.id = row == null ? 3 : row.localId();
+        service.date = row == null ? 1766660400 + 180 : row.date();
         service.message = "";
-        service.from_id = peer(SELF);
-        service.peer_id = peer(OTHER);
+        service.out = row == null || row.outgoing();
+        service.from_id = peer(service.out ? SELF : OTHER);
+        service.peer_id = peer(service.out ? OTHER : SELF);
         service.dialog_id = OTHER;
-        service.out = true;
         service.flags = 259;
 
         if (scene.collectible) {
@@ -374,7 +398,7 @@ public class NativeRenderTest {
             gift.slug = "";
             // #0 is an explicit invalid local placeholder, never the public
             // collectible serial or identifier and never an ownership claim.
-            gift.num = imported!=null&&imported.externalDemo?0:100 + index * 29;
+            gift.num = row != null || imported!=null&&imported.externalDemo ? 0 : 100 + index * 29;
             gift.attributes = new ArrayList<>();
             var backdrop = new TL_stars.starGiftAttributeBackdrop();
             backdrop.name = "Демонстрационный";
@@ -401,20 +425,24 @@ public class NativeRenderTest {
             gift.attributes.add(backdrop);
             var action = new TLRPC.TL_messageActionStarGiftUnique();
             action.gift = gift;
-            action.from_id = peer(SELF);
+            action.from_id = peer(service.out ? SELF : OTHER);
             service.action = action;
         } else {
             var gift = new TL_stars.TL_starGift();
             gift.id = 400 + index;
-            gift.stars = imported!=null&&imported.externalDemo?imported.catalogStars:15 + index * 5;
+            gift.stars = row != null || imported!=null&&imported.externalDemo ? imported.catalogStars : 15 + index * 5;
             gift.title = imported!=null&&imported.externalDemo?scene.object+" · ДЕМО":scene.object;
             var action = new TLRPC.TL_messageActionStarGift();
             action.gift = gift;
-            action.from_id = peer(SELF);
+            action.from_id = peer(service.out ? SELF : OTHER);
             service.action = action;
         }
         var cell = new ChatActionCell(context);
         var msg = new MessageObject(0, service, false, false);
+        if (row != null) {
+            java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat("HH:mm", Locale.ROOT);
+            msg.messageText = "Подарок · " + clock.format(new java.util.Date(row.date() * 1000L));
+        }
         if (!scene.collectible) assertEquals(MessageObject.TYPE_GIFT_STARS, msg.type);
         cell.setMessageObject(msg);
         if (scene.collectible) {
@@ -422,6 +450,34 @@ public class NativeRenderTest {
             assertTrue("native collectible card disabled", cell.hasStarGiftLayout());
         }
         return cell;
+    }
+
+    private static void buildPlannedRows(Context ctx, LinearLayout messages, StudioPlan plan) throws Exception {
+        for (StudioPlan.Row row : plan.rows) {
+            if (row.asset().isEmpty()) {
+                messages.addView(bubble(ctx, row.text(), row.outgoing(), row.localId(), row.date()));
+                continue;
+            }
+            RecordingGiftInput input = RecordingGiftInput.load(plan.root, plan.manifest(row.asset()));
+            Scene spec = new Scene("",plan.otherName,"","","",input.title,input.center,
+                                   input.patternColor,input.collectible);
+            ChatActionCell cell = gift(ctx, spec, row.localId(), input, row);
+            ImageReceiver receiver;
+            if (input.collectible) {
+                receiver = cell.starGiftLayout.imageReceiver;
+                input.bindPattern(cell.starGiftLayout);
+                // The native layout appends a catalog serial even to an offline object.
+                // Keep its text renderer, replacing only the staged presentation value.
+                setField(org.telegram.ui.Stars.StarGiftUniqueActionLayout.class, cell.starGiftLayout,
+                         "subtitle", new org.telegram.ui.Components.Text(input.title, 12));
+            } else {
+                Field field = ChatActionCell.class.getDeclaredField("imageReceiver");
+                field.setAccessible(true);
+                receiver = (ImageReceiver)field.get(cell);
+            }
+            plan.gifts.put(row.localId()-1, new StudioPlan.GiftTrack(row.id(), cell, receiver, input));
+            messages.addView(cell);
+        }
     }
 
     private static Bitmap artwork(Scene scene, int frame) throws java.io.IOException {
@@ -798,7 +854,13 @@ public class NativeRenderTest {
                 AndroidUtilities.computePerceivedBrightness(Theme.getColor(Theme.key_chat_inBubble))<.5f);
         Activity ctx=Robolectric.buildActivity(Activity.class).create().get();
         typography.applyTo(ctx);
-        seedUser("Саша",SELF,true);seedUser("Мира",OTHER,false);
+        StudioPlan plan = StudioPlan.load();
+        if (plan != null) {
+            org.telegram.messenger.LocaleController.is24HourFormat = true;
+            org.telegram.messenger.LocaleController.getInstance().recreateFormatters();
+        }
+        seedUser(plan == null ? "Саша" : plan.selfName, SELF, true);
+        seedUser(plan == null ? "Мира" : plan.otherName, OTHER, false);
         // Exact native wallpaper is rasterized once for the static glass capture.
         Bitmap backing=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
         wallpaper.setBounds(0,0,width,height);
@@ -828,48 +890,57 @@ public class NativeRenderTest {
         boolean record=Boolean.getBoolean("renderer.recording");
         java.nio.file.Path project=java.nio.file.Path.of(System.getProperty("renderer.projectRoot"));
         RecordingGiftInput imported=record?RecordingGiftInput.load(project,System.getProperty("renderer.recordingGift","")):null;
-        ActionBar header=actualGlassHeader(ctx,"Мира",factory,trueDensity);
+        ActionBar header=actualGlassHeader(ctx,plan == null ? "Мира" : plan.otherName,factory,trueDensity);
         FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-1,dp(56),Gravity.TOP);
         hp.topMargin=dp(24);scene.addView(header,hp);
         FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(-1,dp(62),Gravity.TOP);
-        pp.topMargin=dp(80);scene.addView(pinnedPanel(ctx,factory,imported),pp);
+        pp.topMargin=dp(80);
+        if (plan == null) scene.addView(pinnedPanel(ctx,factory,imported),pp);
         LinearLayout messages=new LinearLayout(ctx);
         messages.setOrientation(LinearLayout.VERTICAL);
-        KeyboardLayerInput keyboard=record?KeyboardLayerInput.load(project,System.getProperty("renderer.keyboardManifest",""),width,height,dp(24)):null;
-        Scene spec=SCENES[5];
-        if(imported!=null){
-            Scene words=imported.collectible?SCENES[5]:SCENES[0];
-            spec=new Scene(words.slug,words.name,words.opening,words.reply,words.thanks,imported.title,imported.center,imported.patternColor,imported.collectible);
-            System.out.printf("V6 staged local gift import: %s (%s)%n",imported.title,imported.provenance);
-        }
-        if(keyboard!=null){
-            boolean english="generic-en".equals(System.getProperty("renderer.keyboardManifest",""));
-            String draft=keyboard.motion!=null?keyboard.motion.finalDraft:english?(spec.collectible?"My favorite!":"I'm looking!"):(spec.collectible?"Вот любимый!":"Уже смотрю!");
-            spec=new Scene(spec.slug,spec.name,spec.opening,draft,spec.thanks,spec.object,spec.color,spec.accent,spec.collectible);
-        }
-        int burstCount=keyboard!=null&&keyboard.motion!=null?keyboard.motion.bursts.size():1;
-        if(burstCount>1){
-            String[] incoming={"Начнём демонстрацию?","Подготовила подарок для примера.","А это финальный вариант."};
-            for(int i=0;i<burstCount;i++){
-                messages.addView(bubble(ctx,incoming[i],false,2*i+1));
-                messages.addView(bubble(ctx,keyboard.motion.bursts.get(i).text(),true,2*i+2));
-            }
-        }else{
-            messages.addView(bubble(ctx,spec.opening,false,1));
-            messages.addView(bubble(ctx,spec.reply,true,2));
-        }
-        var gift=gift(ctx,spec,burstCount>1?2*burstCount+1:5,imported);
-        ImageReceiver liveGiftReceiver;
-        if(spec.collectible){
-            liveGiftReceiver=gift.starGiftLayout.imageReceiver;
-            if(imported!=null)imported.bindPattern(gift.starGiftLayout);
+        KeyboardLayerInput keyboard = plan == null
+            ? (record ? KeyboardLayerInput.load(project,System.getProperty("renderer.keyboardManifest",""),width,height,dp(24)) : null)
+            : KeyboardLayerInput.load(plan.root, plan.keyboardManifest, width, height, dp(24));
+        Scene spec = null;
+        ChatActionCell gift = null;
+        ImageReceiver liveGiftReceiver = null;
+        if (plan != null) {
+            buildPlannedRows(ctx, messages, plan);
         } else {
-            Field field=ChatActionCell.class.getDeclaredField("imageReceiver");field.setAccessible(true);
-            liveGiftReceiver=(ImageReceiver)field.get(gift);
+            spec=SCENES[5];
+            if(imported!=null){
+                Scene words=imported.collectible?SCENES[5]:SCENES[0];
+                spec=new Scene(words.slug,words.name,words.opening,words.reply,words.thanks,imported.title,imported.center,imported.patternColor,imported.collectible);
+                System.out.printf("V6 staged local gift import: %s (%s)%n",imported.title,imported.provenance);
+            }
+            if(keyboard!=null){
+                boolean english="generic-en".equals(System.getProperty("renderer.keyboardManifest",""));
+                String draft=keyboard.motion!=null?keyboard.motion.finalDraft:english?(spec.collectible?"My favorite!":"I'm looking!"):(spec.collectible?"Вот любимый!":"Уже смотрю!");
+                spec=new Scene(spec.slug,spec.name,spec.opening,draft,spec.thanks,spec.object,spec.color,spec.accent,spec.collectible);
+            }
+            int burstCount=keyboard!=null&&keyboard.motion!=null?keyboard.motion.bursts.size():1;
+            if(burstCount>1){
+                String[] incoming={"Начнём демонстрацию?","Подготовила подарок для примера.","А это финальный вариант."};
+                for(int i=0;i<burstCount;i++){
+                    messages.addView(bubble(ctx,incoming[i],false,2*i+1));
+                    messages.addView(bubble(ctx,keyboard.motion.bursts.get(i).text(),true,2*i+2));
+                }
+            }else{
+                messages.addView(bubble(ctx,spec.opening,false,1));
+                messages.addView(bubble(ctx,spec.reply,true,2));
+            }
+            gift=gift(ctx,spec,burstCount>1?2*burstCount+1:5,imported);
+            if(spec.collectible){
+                liveGiftReceiver=gift.starGiftLayout.imageReceiver;
+                if(imported!=null)imported.bindPattern(gift.starGiftLayout);
+            } else {
+                Field field=ChatActionCell.class.getDeclaredField("imageReceiver");field.setAccessible(true);
+                liveGiftReceiver=(ImageReceiver)field.get(gift);
+            }
+            if(!record)liveGiftReceiver.setImageBitmap(artwork(SCENES[5],18));
+            messages.addView(gift);
+            messages.addView(bubble(ctx,spec.thanks,false,burstCount>1?2*burstCount+2:4));
         }
-        if(!record)liveGiftReceiver.setImageBitmap(artwork(SCENES[5],18));
-        messages.addView(gift);
-        messages.addView(bubble(ctx,spec.thanks,false,burstCount>1?2*burstCount+2:4));
         FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         mp.bottomMargin=dp(84)+(keyboard==null?0:keyboard.delta);
         scene.addView(messages,mp);
@@ -903,6 +974,15 @@ public class NativeRenderTest {
             assertTrue("V6 requires true device density",trueDensity);
             assertEquals((float)dp(typography.messageFontSize),Theme.chat_msgTextPaint.getTextSize(),0.05f);
             typography.verifyNative();typography.verifyTelegramMessagePaint(Theme.chat_msgTextPaint);
+            if (plan != null) {
+                KeyboardCaptureLayer inputLayer = keyboard == null ? null :
+                    new KeyboardCaptureLayer(keyboard, input, composer, watcher, width, height, plan);
+                new StreamingNativeCapture(ctx,scene,messages,null,null,dp(80),
+                    height-dp(84)-(keyboard==null?0:keyboard.delta),
+                    java.nio.file.Path.of(System.getProperty("renderer.output")),
+                    (System.nanoTime()-setupStart)/1e6,inputLayer,plan).run();
+                return;
+            }
             java.nio.file.Path asset=project.resolve("tlottie-experiment/.generated/v6-assets/06-moon.json");
             String json=imported==null?new String(java.nio.file.Files.readAllBytes(asset),java.nio.charset.StandardCharsets.UTF_8):imported.animationJson;
             if(imported!=null)imported.writeSourceVerification(java.nio.file.Path.of(System.getProperty("renderer.output")));

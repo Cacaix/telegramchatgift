@@ -40,6 +40,7 @@ import java.util.zip.CRC32;
 public final class StreamingNativeCapture {
     private static final long DEFAULT_DURATION_MS=6000;
     private static final long[] DEFAULT_EVENT_MS={240,1100,2050,4400};
+    private final StudioPlan plan;
     private final long[] eventMs;
     private final int giftRow,burstCount;
     private final long durationMs;
@@ -71,16 +72,25 @@ public final class StreamingNativeCapture {
 
     public StreamingNativeCapture(Context ctx,View scene,LinearLayout messages,
             ImageReceiver giftReceiver,String giftJson,int clipTop,int bottom,Path output,double sceneInitMs,KeyboardCaptureLayer keyboardLayer) throws Exception {
+        this(ctx,scene,messages,giftReceiver,giftJson,clipTop,bottom,output,sceneInitMs,keyboardLayer,null);
+    }
+
+    StreamingNativeCapture(Context ctx,View scene,LinearLayout messages,
+            ImageReceiver giftReceiver,String giftJson,int clipTop,int bottom,Path output,
+            double sceneInitMs,KeyboardCaptureLayer keyboardLayer,StudioPlan plan) throws Exception {
+        this.plan = plan;
         this.sceneInitMs=sceneInitMs;this.keyboardLayer=keyboardLayer;
         this.scene=scene;this.messages=messages;this.clipTop=clipTop;this.bottom=bottom;this.output=output;
         width=scene.getWidth();height=scene.getHeight();
         if(width!=720||height!=1600) throw new IllegalStateException("V6 requires true xhdpi 720x1600");
-        fps=Integer.getInteger("renderer.captureFps",30);
+        fps=plan==null ? Integer.getInteger("renderer.captureFps",30) : plan.fps;
         if(fps!=24&&fps!=30)throw new IllegalArgumentException("captureFps must be 24 or 30");
         FlorisBoardMotion motion=keyboardLayer==null?null:keyboardLayer.keyboard.motion;
         burstCount=motion==null?1:motion.bursts.size();
-        giftRow=2*burstCount;
-        if(motion==null){eventMs=DEFAULT_EVENT_MS.clone();}
+        giftRow=plan==null ? 2*burstCount : -1;
+        if (plan != null) {
+            eventMs = plan.rows.stream().mapToLong(StudioPlan.Row::at).toArray();
+        } else if(motion==null){eventMs=DEFAULT_EVENT_MS.clone();}
         else{
             eventMs=new long[2*burstCount+2];
             for(int i=0;i<burstCount;i++){
@@ -93,8 +103,8 @@ public final class StreamingNativeCapture {
         for(int i=1;i<eventMs.length;i++)if(eventMs[i]-eventMs[i-1]<250)
             throw new IllegalArgumentException("Staged message events must leave time for their original native animation");
         nativeInteriorByEvent=new int[eventMs.length];
-        durationMs=Math.max(DEFAULT_DURATION_MS,eventMs[eventMs.length-1]+1600);
-        totalFrames=(int)Math.ceil(durationMs*fps/1000.0);
+        durationMs=plan==null ? Math.max(DEFAULT_DURATION_MS,eventMs[eventMs.length-1]+1600) : plan.durationMs;
+        totalFrames=plan==null ? (int)Math.ceil(durationMs*fps/1000.0) : plan.frameCount;
         clock=System.getProperty("renderer.captureClock","deterministic");
         if(!clock.equals("deterministic")&&!clock.equals("realtime"))throw new IllegalArgumentException("captureClock must be deterministic or realtime");
         if(messages.getChildCount()!=eventMs.length)throw new IllegalStateException("Native staged message row count differs from actual typing-burst timeline");
@@ -109,15 +119,20 @@ public final class StreamingNativeCapture {
         messages.setVisibility(View.VISIBLE);
         if(keyboardLayer!=null){keyboardLayer.input.setVisibility(View.VISIBLE);keyboardLayer.refresh(0);}
         rows=new View[messages.getChildCount()];cached=new Bitmap[rows.length];rowCanvas=new Canvas[rows.length];
-        giftLottie=RLottieNative.createFromRawJson(giftJson);
-        if(giftLottie==null||giftLottie.getFrameCount()<2||giftLottie.getFps()<1)
-            throw new IllegalStateException("Native gift Lottie decoder was not created");
-        giftArt=Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
-        renderGiftSource(0);
-        // Keep the receiver's native drawable attached to a mutable bitmap.
-        // Every animation tick updates this same buffer; no PNGs, no rebind.
-        giftReceiver.setAllowStartLottieAnimation(false);
-        giftReceiver.setImageBitmap(giftArt);
+        if (plan != null) {
+            giftArt=null;
+            giftLottie=null;
+        } else {
+            giftLottie=RLottieNative.createFromRawJson(giftJson);
+            if(giftLottie==null||giftLottie.getFrameCount()<2||giftLottie.getFps()<1)
+                throw new IllegalStateException("Native gift Lottie decoder was not created");
+            giftArt=Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
+            renderGiftSource(0);
+            // Keep the receiver's native drawable attached to a mutable bitmap.
+            // Every animation tick updates this same buffer; no PNGs, no rebind.
+            giftReceiver.setAllowStartLottieAnimation(false);
+            giftReceiver.setImageBitmap(giftArt);
+        }
         for(int i=0;i<rows.length;i++){
             rows[i]=messages.getChildAt(i);
             if(motion!=null&&i<giftRow&&i%2==1){
@@ -126,6 +141,10 @@ public final class StreamingNativeCapture {
             }
             if(rows[i].getWidth()!=width||rows[i].getHeight()<1)
                 throw new IllegalStateException("Missing persistent row layout "+i+" "+rows[i].getWidth()+"x"+rows[i].getHeight());
+            if (plan != null && rows[i].getHeight() > bottom - clipTop) {
+                Files.write(output.resolve("layout-error.txt"),plan.rows.get(i).id().getBytes(StandardCharsets.UTF_8));
+                throw new IllegalArgumentException("Planned row exceeds the visible area");
+            }
             cached[i]=Bitmap.createBitmap(width,rows[i].getHeight(),Bitmap.Config.ARGB_8888);
             rowCanvas[i]=new Canvas(cached[i]);
             redrawRow(i);cacheBuilds++;
@@ -141,6 +160,10 @@ public final class StreamingNativeCapture {
         raw=ByteBuffer.allocate(frame.getByteCount());
         rawFormat=detectRawPixelFormat();
         cacheInitMs=(System.nanoTime()-start)/1e6;
+        if (plan != null) {
+            if (!"bgra".equals(rawFormat)) throw new IllegalStateException("Plan requires BGRA");
+            return;
+        }
         System.out.printf(Locale.ROOT,"V6 prepared persistent scene in %.2fms: %dx%d, %d cached rows, source gift %d frames/%dfps, raw %s, native move duration %dms%n",
                 cacheInitMs,width,height,rows.length,giftLottie.getFrameCount(),giftLottie.getFps(),rawFormat,animator.getMoveDuration());
     }
@@ -234,8 +257,12 @@ public final class StreamingNativeCapture {
 
     private void drawFrame(int n) throws Exception {
         long mediaMs=n*1000L/fps;
+        if (plan != null && keyboardLayer != null) keyboardLayer.refresh(mediaMs);
+        int before=active;
         float newTranslation=sampleNative(mediaMs);
-        if(active>=giftRow){
+        if (plan != null) {
+            if (before != active) plan.entered(active,n,rows[active].getHeight());
+        } else if(active>=giftRow){
             int giftFrame=(int)(((mediaMs-eventMs[giftRow])*giftLottie.getFps()/1000)%giftLottie.getFrameCount());
             if(giftFrame!=previousGiftFrame){renderGiftSource(giftFrame);redrawRow(giftRow);}
         }
@@ -246,12 +273,21 @@ public final class StreamingNativeCapture {
         int visibleHeight=0;for(int i=0;i<=active;i++)visibleHeight+=rows[i].getHeight();
         float top=bottom-visibleHeight+newTranslation;
         for(int i=0;i<=active;i++){
-            if(top+rows[i].getHeight()>clipTop&&top<bottom)
+            if(top+rows[i].getHeight()>clipTop&&top<bottom) {
+                StudioPlan.GiftTrack gift = plan == null ? null : plan.gifts.get(i);
+                if (gift != null && gift.update(mediaMs-eventMs[i])) redrawRow(i);
                 capture.drawBitmap(cached[i],0,top,layerPaint);
+                if (gift != null && mediaMs >= eventMs[i]+250) {
+                    gift.observe(frame,top,n,clipTop,bottom);
+                }
+            }
             top+=rows[i].getHeight();
         }
         capture.restoreToCount(saved);
-        if(keyboardLayer!=null){keyboardLayer.refresh(mediaMs);keyboardLayer.draw(capture,mediaMs);}
+        if(keyboardLayer!=null){
+            if (plan == null) keyboardLayer.refresh(mediaMs);
+            keyboardLayer.draw(capture,mediaMs);
+        }
     }
 
     private void copyRaw(){raw.clear();frame.copyPixelsToBuffer(raw);if(raw.position()!=raw.capacity())throw new IllegalStateException("short native frame copy");}
@@ -265,7 +301,59 @@ public final class StreamingNativeCapture {
         long[] a=Arrays.copyOf(ns,used);Arrays.sort(a);return ms(a[Math.min(used-1,(int)Math.ceil(p*used)-1)]);
     }
 
+    private void runPlanned() throws Exception {
+        // Only pixel bytes use this descriptor. JUnit and the Android runtime log
+        // independently. The coordinator owns the encoder and the pipe's read end.
+        int fd = Integer.getInteger("studio.videoFd", -1);
+        if (fd < 3) throw new IllegalArgumentException("Missing rawvideo channel");
+        long start=now();
+        try (OutputStream pipe=new java.io.FileOutputStream("/proc/self/fd/"+fd)) {
+            for (int n=0;n<totalFrames;n++) {
+                drawFrame(n);
+                copyRaw();
+                pipe.write(raw.array());
+            }
+        }
+        long end=now();
+        if (active != rows.length-1 || animator.getMoveDuration()!=250)
+            throw new IllegalStateException("Not all rows were animated");
+        for (int count : nativeInteriorByEvent) {
+            if (count==0) throw new IllegalStateException("Missing native enter animation");
+        }
+        org.json.JSONObject gifts=new org.json.JSONObject();
+        for (StudioPlan.GiftTrack g : plan.gifts.values()) gifts.put(g.id,g.samples);
+        org.json.JSONArray drafts=new org.json.JSONArray();
+        if (keyboardLayer!=null) {
+            if (keyboardLayer.verifiedTrace.length()!=plan.drafts.size())
+                throw new IllegalStateException("Missing native drafts");
+            for (int i=0; i<plan.drafts.size(); i++) {
+                StudioPlan.Draft d=plan.drafts.get(i);
+                org.json.JSONObject o=keyboardLayer.verifiedTrace.getJSONObject(i);
+                if (o.getLong("t_ms")!=d.at() || !o.getString("text").equals(d.text())
+                        || o.getInt("cursor")!=d.text().length())
+                    throw new IllegalStateException("Native field differs from planned draft");
+                drafts.put(new org.json.JSONObject().put("atMs",d.at()).put("cursorUtf16",o.getInt("cursor")));
+            }
+        }
+        org.json.JSONObject info=new org.json.JSONObject()
+            .put("schema","native-observations.v1").put("planDigest",plan.hash)
+            .put("frames",totalFrames).put("missed",0).put("events",plan.observed)
+            .put("assets",plan.media).put("gifts",gifts).put("drafts",drafts)
+            .put("initializationMs",Math.round(sceneInitMs+cacheInitMs)).put("captureMs",Math.round(ms(end-start)))
+            .put("animator",animator.getClass().getSimpleName()).put("animatorMs",animator.getMoveDuration())
+            .put("composer","ChatActivityEnterView").put("pixelFormat",rawFormat);
+        Files.write(output.resolve("observations.json"),info.toString().getBytes(StandardCharsets.UTF_8));
+        if (activeAnimation!=null) activeAnimation.end();
+        for (StudioPlan.GiftTrack gift : plan.gifts.values()) gift.close();
+        frame.recycle();chrome.recycle();for(Bitmap b:cached)b.recycle();
+        if(keyboardLayer!=null)keyboardLayer.close();
+    }
+
     public void run() throws Exception {
+        if (plan != null) {
+            runPlanned();
+            return;
+        }
         final Path video=output.resolve("native-recording.mp4"),error=output.resolve("ffmpeg.log");
         String ffmpeg=System.getProperty("renderer.ffmpeg","ffmpeg");
         List<String> command=List.of(ffmpeg,"-hide_banner","-loglevel","warning","-y","-f","rawvideo","-pixel_format",rawFormat,

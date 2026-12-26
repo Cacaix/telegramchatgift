@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import ast
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from studio.adapters.catalog import LocalMedia
+from studio.adapters.demo import demo_materials
+from studio.adapters.scene import decode_scene, read_scene
+from studio.cli import main
+from studio.errors import Problem
+from studio.media.application import Catalog
+from studio.staging.application import prepare
+from studio.staging.domain import first_frame, freeze_scenario
+from studio.wire import Snapshot, canonical
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "docs/examples"
+
+
+def example(name="minimal"):
+    return read_scene(EXAMPLES / (name + ".scene.json"))
+
+
+class MemoryLibrary:
+    def __init__(self):
+        self.items = {
+            x.revision["ref"]: x.revision for x in demo_materials(ROOT / "telegram-native-renderer-hd")
+        }
+
+    def get(self, ref):
+        return self.items[ref], self.items[ref]["purposes"]
+
+
+class StageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = Catalog(MemoryLibrary())
+
+    def plan(self, doc):
+        return prepare(decode_scene(canonical(doc)), self.catalog).plan.read()
+
+    def problem(self, doc, code, field=None):
+        with self.assertRaises(Problem) as e:
+            self.plan(doc)
+        self.assertEqual(e.exception.code, code)
+        if field:
+            self.assertEqual(e.exception.field, field)
+
+    def test_bad_json(self):
+        for raw in [
+            b"\xff",
+            b'{"id":1,"id":2}',
+            b'{"a":[{"b":2,"b":3}]}',
+            b"[]",
+            b'{"a":NaN}',
+            b'{"schema":"\\ud800"}',
+            b'{"a":Infinity}',
+            b"null",
+        ]:
+            with self.subTest(raw=raw), self.assertRaises(Problem) as error:
+                decode_scene(raw)
+            self.assertEqual(error.exception.code, "BAD_INPUT")
+
+    def test_schema_refuses_extra_or_untyped_fields(self):
+        for k, v in [
+            ("schema", "scene.v2"),
+            ("selfId", None),
+            ("path", "outside"),
+            ("keyboard", {"mode": "bad"}),
+        ]:
+            self.problem({**example(), k: v}, "UNSUPPORTED_VERSION" if k == "schema" else "BAD_INPUT")
+        for field, value in [
+            ("atMs", True),
+            ("atMs", 250.0),
+            ("chatTime", "24:00"),
+            ("text", "   "),
+            ("id", "bad path"),
+            ("asset", "gift@1"),
+        ]:
+            scene = example()
+            scene["events"][0][field] = value
+            self.problem(scene, "BAD_INPUT")
+        scene = example()
+        del scene["events"][0]["text"]
+        self.problem(scene, "BAD_INPUT", "/events/0/text")
+
+    def test_snapshot_and_content_hash(self):
+        scene = example()
+        frozen = freeze_scenario(scene)
+        first = prepare(scene, self.catalog).plan
+        self.assertEqual(first.read()["frameCount"], 90)
+        self.assertEqual([e["firstFrame"] for e in first.read()["events"]], [8, 45])
+        self.assertEqual(first, prepare(dict(reversed(list(scene.items()))), self.catalog).plan)
+        scene["events"][0]["text"] = "Новая реплика"
+        self.assertNotEqual(first.sha, prepare(scene, self.catalog).plan.sha)
+        self.assertNotEqual(frozen.read(), scene)
+
+    def test_semantics(self):
+        for key, value, code in [
+            ("id", "m1", "DUPLICATE_ID"),
+            ("senderId", "nobody", "UNKNOWN_PARTICIPANT"),
+            ("atMs", 3000, "INVALID_TIMELINE"),
+            ("atMs", 499, "INVALID_TIMELINE"),
+            ("chatTime", "18:59", "INVALID_TIMELINE"),
+        ]:
+            scene = example()
+            scene["events"][1][key] = value
+            self.problem(scene, code, f"/events/1/{key}")
+        scene = example()
+        scene["participants"][1]["id"] = scene["participants"][0]["id"]
+        self.problem(scene, "DUPLICATE_ID")
+        self.problem({**example(), "selfId": "missing"}, "UNKNOWN_PARTICIPANT")
+        scene = example()
+        scene["events"][1]["atMs"] = 500
+        self.plan(scene)
+
+    def test_identifiers_are_single_line(self):
+        self.problem({**example(), "id": "evening\n"}, "BAD_INPUT", "/id")
+        for ref in ("moon@1\n", "a@" + "1" * 65):
+            scene = example("floris")
+            scene["events"][6]["asset"] = ref
+            self.problem(scene, "BAD_INPUT", "/events/6/asset")
+
+    def test_portable_commands_do_not_initialize_a_renderer(self):
+        with tempfile.TemporaryDirectory() as root, patch("studio.cli.NativeHost") as host:
+            for cmd in (
+                [
+                    "import",
+                    "--source",
+                    "demo",
+                    "--renderer-root",
+                    str(ROOT / "telegram-native-renderer-hd"),
+                ],
+                ["validate", str(EXAMPLES / "floris.scene.json")],
+                ["plan", str(EXAMPLES / "floris.scene.json")],
+            ):
+                stream = io.StringIO()
+                with redirect_stdout(stream):
+                    self.assertEqual(main(["--json", "--workspace", root, *cmd]), 0)
+                data = json.loads(stream.getvalue())
+                self.assertIn(data["type"], ("imported", "valid", "plan"))
+            self.assertEqual(data["plan"]["frameCount"], 315)
+            host.assert_not_called()
+            self.assertFalse((Path(root) / "production").exists())
+
+    def test_exact_grid(self):
+        for fps in (24, 30):
+            for ms in (*range(1100), 65_535, 2_147_483_647):
+                k = first_frame(ms, fps)
+                self.assertLessEqual(ms, k * 1000 // fps)
+                self.assertGreater(ms, (k - 1) * 1000 // fps)
+
+    def test_control_vectors(self):
+        ref = json.loads((EXAMPLES / "floris.expected.json").read_bytes())
+        scene = example("floris")
+        for variant in ref["variants"]:
+            scene["output"]["fps"] = variant["fps"]
+            plan = self.plan(scene)
+            self.assertEqual(plan["frameCount"], variant["frameCount"])
+            self.assertEqual([r["id"] for r in plan["events"]], ref["eventIds"])
+            self.assertEqual([r["localRowId"] for r in plan["events"]], ref["localRowIds"])
+            self.assertEqual([r["atMs"] for r in plan["events"]], ref["showAtMs"])
+            self.assertEqual([r["firstFrame"] for r in plan["events"]], variant["firstFrames"])
+            self.assertEqual(plan["draftChanges"], ref["keyboard"]["draftChanges"])
+            self.assertEqual(len(plan["keyboardFrames"]), 31)
+            self.assertEqual(len({f["sha256"] for f in plan["keyboardFrames"]}), 6)
+            self.assertEqual(plan["events"][6]["chatTime"], "19:07")
+
+    def test_keyboard_rejects_bad_bindings_and_wrong_text(self):
+        for refs in [["m1"], ["m2", "g1"], ["m2", "m6", "m4"], ["missing"], ["m2"]]:
+            scene = example("floris")
+            scene["keyboard"]["replyIds"] = refs
+            self.problem(scene, "DRAFT_MISMATCH")
+        scene = example("floris")
+        scene["events"][3]["text"] = "спасибо"
+        self.problem(scene, "DRAFT_MISMATCH", "/events/3/text")
+        scene = example("floris")
+        scene["keyboard"]["offsetMs"] = 401
+        self.problem(scene, "DRAFT_MISMATCH", "/events/1/atMs")
+
+    def test_static_graphemes_and_short_intervals(self):
+        scene = example("static")
+        scene["events"][1]["text"] = "е\u0301👩‍🚀"
+        changes = self.plan(scene)["draftChanges"]
+        self.assertEqual([c["text"] for c in changes], ["", "е\u0301", "е\u0301👩‍🚀", ""])
+        self.assertEqual([c["cursorUtf16"] for c in changes], [0, 2, 7, 0])
+        scene["keyboard"]["leadMs"] = 1
+        self.problem(scene, "DRAFT_UNDERSAMPLED")
+        scene["keyboard"]["leadMs"] = 3000
+        self.problem(scene, "INVALID_TIMELINE")
+
+    def test_single_legacy_capture(self):
+        scene = example()
+        scene["keyboard"] = {
+            "mode": "replay",
+            "asset": "floris-ru-single@1",
+            "offsetMs": 300,
+            "replyIds": ["m2"],
+        }
+        scene["events"][1]["text"] = "м"
+        self.assertEqual([d["atMs"] for d in self.plan(scene)["draftChanges"]], [0, 800, 1500])
+
+    def test_control_gift_window_and_assets(self):
+        scene = example("static")
+        scene["events"].pop()
+        scene["output"]["durationMs"] = 2800
+        self.problem(scene, "MOTION_WINDOW_TOO_SHORT")
+        scene = example("static")
+        scene["events"][2]["asset"] = "generic-ru@1"
+        self.problem(scene, "ASSET_INCOMPATIBLE")
+        self.problem({**example("floris"), "purpose": "public-demo"}, "USAGE_DENIED")
+
+    def test_cli_no_registry_or_jvm_for_read_operations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for cmd in ("validate", "plan"):
+                target = io.StringIO()
+                with redirect_stdout(target):
+                    rc = main([cmd, str(EXAMPLES / "minimal.scene.json"), "--workspace", folder, "--json"])
+                self.assertEqual(rc, 0)
+                data = json.loads(target.getvalue())
+                self.assertEqual(data["type"], "plan" if cmd == "plan" else "valid")
+                if cmd == "plan":
+                    self.assertEqual(Snapshot.freeze(data["plan"]).sha, data["planDigest"])
+            self.assertFalse(any(Path(folder).iterdir()))
+            invalid = Path(folder) / "bad.json"
+            invalid.write_bytes(b'{"schema":"scene.v2"}')
+            target = io.StringIO()
+            with redirect_stdout(target):
+                rc = main(["--workspace", folder, "render", str(invalid), "--key", "key", "--json"])
+            self.assertEqual(rc, 2)
+            self.assertIsNone(json.loads(target.getvalue())["jobId"])
+            self.assertFalse((Path(folder) / "production").exists())
+
+    def test_independent_libraries_produce_same_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            plans = []
+            for path in (Path(d) / "one", Path(d) / "два"):
+                repo = LocalMedia(path)
+                for item in demo_materials(ROOT / "telegram-native-renderer-hd"):
+                    repo.publish(item)
+                plans.append(prepare(example("floris"), Catalog(repo)).plan)
+            self.assertEqual(*plans)
+            self.assertNotIn(str(d).encode(), plans[0].data)
+
+    def test_no_infrastructure_imports_in_domain(self):
+        for file in (ROOT / "studio").glob("*/domain.py"):
+            for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    names = [n.name for n in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or ""]
+                else:
+                    continue
+                for name in names:
+                    self.assertNotIn(
+                        name.split(".")[0],
+                        {
+                            "os",
+                            "socket",
+                            "sqlite3",
+                            "pathlib",
+                            "subprocess",
+                            "datetime",
+                            "time",
+                            "urllib",
+                            "PIL",
+                        },
+                    )
+                    self.assertFalse(name.startswith("studio.adapters"))
+                    if name.startswith("studio."):
+                        self.assertIn(name, {"studio.errors", "studio.wire"})

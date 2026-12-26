@@ -25,6 +25,14 @@ public final class KeyboardCaptureLayer {
     private final Canvas inputCanvas;
     private final int width,height;
     private final String fullDraft;
+    private StudioPlan plan;
+    private int nextDraft;
+
+    KeyboardCaptureLayer(KeyboardLayerInput keyboard, ChatInputViewsContainer input,
+            ChatActivityEnterView composer, ViewPositionWatcher watcher, int width, int height, StudioPlan plan) {
+        this(keyboard,input,composer,watcher,width,height,plan.drafts.get(1).text());
+        this.plan = plan;
+    }
     private final List<Integer> boundaries=new ArrayList<>();
     private String previous=null;
     public int updates=0,maxDraftGraphemes=0;
@@ -81,6 +89,13 @@ public final class KeyboardCaptureLayer {
         // event enters at 1100ms. No production send method is invoked.
         int graphemes=0;
         String draft;
+        if (plan != null) {
+            while (nextDraft < plan.drafts.size() && plan.drafts.get(nextDraft).at() <= mediaMs) {
+                StudioPlan.Draft change = plan.drafts.get(nextDraft++);
+                applyDraft(change.at(), change.text(), change.text().codePointCount(0,change.text().length()));
+            }
+            return;
+        }
         if(keyboard.motion!=null){
             draft=keyboard.draftAt(mediaMs);
             BreakIterator it=BreakIterator.getCharacterInstance(Locale.ROOT);it.setText(draft);
@@ -91,6 +106,10 @@ public final class KeyboardCaptureLayer {
             }
             draft=fullDraft.substring(0,boundaries.get(graphemes));
         }
+        applyDraft(mediaMs,draft,graphemes);
+    }
+
+    private void applyDraft(long mediaMs,String draft,int graphemes) {
         if(draft.equals(previous))return;
         composer.setFieldText(draft,true,false);
         composer.checkSendButton(false);
@@ -112,7 +131,7 @@ public final class KeyboardCaptureLayer {
 
     public void draw(Canvas capture,long mediaMs){
         capture.drawBitmap(nativeInput,0,0,null);
-        keyboard.draw(capture,mediaMs);
+        keyboard.draw(capture,mediaMs,plan==null ? 400L : plan.offset);
     }
     public void close(){nativeInput.recycle();keyboard.close();}
 }
