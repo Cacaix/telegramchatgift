@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import regex
 
 from studio.errors import Problem
@@ -10,6 +12,8 @@ from studio.wire import Snapshot
 ENTER_MS = 250
 MOTION_SAMPLES = 5
 LABEL = "ПОСТАНОВКА"
+DEFAULT_CHAT_DATE = "2025-12-25"  # The same fictional day as the original fixtures.
+COMPILER = "studio-1.1"
 
 
 def first_frame(ms: int, fps: int) -> int:
@@ -36,6 +40,11 @@ def freeze_scenario(scene: dict) -> Snapshot:
         raise Problem("UNKNOWN_PARTICIPANT", "Неизвестный автор исходящих сообщений.", field="/selfId")
     events = scene["events"]
     _unique(events, "events")
+    try:
+        day = date.fromisoformat(scene.get("chatDate", DEFAULT_CHAT_DATE))
+    except ValueError as exc:
+        raise Problem("INVALID_TIMELINE", "Такой даты нет в календаре.", field="/chatDate") from exc
+    midnight = (day - date(1970, 1, 1)).days * 86400
     output = scene["output"]
     duration, fps = output["durationMs"], output["fps"]
     count = first_frame(duration, fps)
@@ -59,6 +68,14 @@ def freeze_scenario(scene: dict) -> Snapshot:
                 "INVALID_TIMELINE",
                 "Время в чате не должно убывать.",
                 field=path + "chatTime",
+                event=row["id"],
+            )
+        hour, minute = map(int, row["chatTime"].split(":"))
+        if not 0 < midnight + hour * 3600 + minute * 60 <= 2_147_483_647:
+            raise Problem(
+                "INVALID_TIMELINE",
+                "Дата и время выходят за пределы времени сообщения Telegram.",
+                field="/chatDate",
                 event=row["id"],
             )
         earliest, clock = at + ENTER_MS, row["chatTime"]
@@ -191,7 +208,8 @@ def compile_plan(revision: Snapshot, bundle: Snapshot) -> Snapshot:
     return Snapshot.freeze(
         {
             "schema": "render-plan.v1",
-            "compiler": "studio-1.0",
+            "compiler": COMPILER,
+            "chatDate": scene.get("chatDate", DEFAULT_CHAT_DATE),
             "sceneId": scene["id"],
             "sceneDigest": revision.sha,
             "bundleDigest": bundle.sha,

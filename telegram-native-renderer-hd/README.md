@@ -10,12 +10,28 @@ FFmpeg, and no transaction is made. See docs/official-bot-api/README.md
 for the verified live-source driver and explicit private demo limitations.
 No installable app or live chat integration is built.
 
-## What is and is not native
+## Studio scenes
+
+The repository's [Studio CLI](../README.md) runs the full upstream
+`org.telegram.ui.ChatActivity` in a Robolectric Activity. The
+[session](fixture/ChatActivityCapture.java) attaches the fragment through
+`INavigationLayout` and feeds local messages to its notification handler.
+Telegram owns the header, date separators, list adapter, item animator
+and input field. The subtitle identifies the scene as staged. The keyboard
+comes from a local profile. No system status icons or live IME are captured.
+
+Run `bash tools/prepare-host.sh --build` from the repository root after upgrading.
+The offline build reads the merged emoji asset and applies the initial IME
+insets immediately for Studio. See [setup and measurements](../docs/implementation.md#chat-activity).
+The experiments and standalone scripts below retain their original
+component-level capture paths. They are separate from `studio render`.
+
+## What is and is not native in the standalone experiments
 
 - Upstream source pinned at
   [Telegram Android 13.4.6 build 7421](https://github.com/TelegramMessenger/Telegram-Android/tree/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7).
   The Java chat screen is 49,229 lines; ChatMessageCell 24,656; ChatActionCell
-  4,663. Original rendering implementations are not edited.
+  4,663. The offline source adaptations are in [prepare.py](scripts/prepare.py).
 - The harness runs the original ChatMessageCell, ChatActionCell and its
   StarGiftUniqueActionLayout under Robolectric Native Graphics (Android Skia
   in JVM). This is the alternative to Paparazzi/Layoutlib chosen for Android

@@ -1,0 +1,359 @@
+package org.telegram.renderer;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Bundle;
+import android.os.Looper;
+import android.view.View;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.recyclerview.widget.RecyclerView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowChoreographer;
+import org.robolectric.shadows.ShadowSystemClock;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.NotificationCenter;
+import org.telegram.ui.ActionBar.INavigationLayout;
+import org.telegram.ui.ActionBar.SimpleTextView;
+import org.telegram.ui.Cells.ChatActionCell;
+import org.telegram.ui.Cells.ChatMessageCell;
+import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.AnimatedTextView;
+import org.telegram.ui.Components.ChatActivityEnterView;
+import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.recyclerview.ChatListItemAnimator;
+
+import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * The real Telegram navigation stack owns the fragment, list, cells, composer and item animator.
+ */
+final class ChatActivityCapture {
+    private static final int WIDTH = 720, HEIGHT = 1600, SYSTEM_BAR = 48;
+    private final StudioPlan plan;
+    private final INavigationLayout nav;
+    private final ChatActivity chat;
+    private final ChatActivity.ChatActivityFragmentView screen;
+    private final RecyclerListView list;
+    private final ChatActivityEnterView composer;
+    private final KeyboardLayerInput keyboard;
+    private final Path output;
+    private final Bitmap pixels = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+    private final Canvas canvas = new Canvas(pixels);
+    private final ByteBuffer raw = ByteBuffer.allocate(pixels.getByteCount());
+    private final Map<Integer, RecordingGiftInput> materials = new HashMap<>();
+    private final JSONArray drafts = new JSONArray();
+    private final int[] motion;
+    private final int keyboardTop;
+    private final int composerBottom;
+    private final int[] coordinates = new int[2];
+    private final int[] origin = new int[2];
+    private final String rawFormat = StreamingNativeCapture.detectRawPixelFormat();
+    private int nextRow, nextDraft;
+    private long clock;
+
+    static void render(Activity ctx, StudioPlan plan, long start) throws Exception {
+        // Vsync must only advance with the virtual media clock. Telegram also has
+        // a recurring choreographer callback when the dialog is idle.
+        ShadowChoreographer.setPaused(true);
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+        AndroidUtilities.statusBarHeight = SYSTEM_BAR;
+        AndroidUtilities.navigationBarHeight = SYSTEM_BAR;
+        ChatActivityCapture session = new ChatActivityCapture(ctx, plan);
+        try {
+            session.run(start);
+        } finally {
+            session.nav.removeFragmentFromStack(session.chat, true);
+            for (var gift : plan.gifts.values()) gift.close();
+            if (session.keyboard != null) session.keyboard.close();
+            session.pixels.recycle();
+        }
+    }
+
+    private ChatActivityCapture(Activity ctx, StudioPlan plan) throws Exception {
+        this.plan = plan;
+        if (!"bgra".equals(rawFormat) || pixels.getRowBytes() != WIDTH * 4)
+            throw new IllegalStateException("Unexpected bitmap format");
+        this.motion = new int[plan.rows.size()];
+        output = Path.of(System.getProperty("renderer.output"));
+        keyboard =
+                KeyboardLayerInput.load(
+                        plan.root, plan.keyboardManifest, WIDTH, HEIGHT, SYSTEM_BAR);
+        keyboardTop = keyboard == null ? HEIGHT - SYSTEM_BAR : keyboard.top;
+        for (var row : plan.rows)
+            if (!row.asset().isEmpty()) {
+                materials.put(
+                        row.localId(),
+                        RecordingGiftInput.load(plan.root, plan.manifest(row.asset())));
+            }
+        Bundle args = new Bundle();
+        args.putLong("user_id", NativeRenderTest.OTHER);
+        nav = INavigationLayout.newLayout(ctx, false);
+        nav.setFragmentStack(new ArrayList<>());
+        ctx.setContentView(nav.getView());
+        chat = new ChatActivity(args);
+        chat.forceEmptyHistory();
+        if (!nav.addFragmentToStack(chat))
+            throw new IllegalStateException("Cannot create local dialog");
+        screen = chat.contentView;
+        if (screen != chat.getFragmentView()
+                || screen.getChatActivity() != chat
+                || !screen.isAttachedToWindow())
+            throw new IllegalStateException("Missing attached Telegram chat");
+        chat.openedInstantly();
+        list = chat.getChatListView();
+        if (!(list.getAdapter() instanceof ChatActivity.ChatActivityAdapter))
+            throw new IllegalStateException("Wrong chat adapter");
+        composer = chat.getChatActivityEnterView();
+        composer.setOverrideHint("Сообщение");
+        // No remote greeting sticker or suggestion panel while waiting for the first row.
+        View empty = list.getEmptyView();
+        list.setEmptyView(null);
+        if (empty != null) empty.setVisibility(View.GONE);
+        mark();
+        layout();
+        // Finish the fragment entrance before the first media frame. The
+        // following advances simulated Android time without sleeping.
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        var insets =
+                new WindowInsetsCompat.Builder()
+                        .setInsets(
+                                WindowInsetsCompat.Type.navigationBars(),
+                                Insets.of(0, 0, 0, SYSTEM_BAR))
+                        .setInsets(
+                                WindowInsetsCompat.Type.statusBars(),
+                                Insets.of(0, SYSTEM_BAR, 0, 0))
+                        .setInsets(
+                                WindowInsetsCompat.Type.ime(),
+                                Insets.of(0, 0, 0, keyboard == null ? 0 : keyboard.openInset))
+                        .setVisible(WindowInsetsCompat.Type.ime(), keyboard != null)
+                        .build();
+        ViewCompat.dispatchApplyWindowInsets(screen, insets);
+        layout();
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        mark();
+        layout();
+        screen.getLocationInWindow(origin);
+        composer.getLocationInWindow(coordinates);
+        composerBottom = coordinates[1] - origin[1] + composer.getHeight();
+        if (screen.getWidth() != WIDTH
+                || screen.getHeight() != HEIGHT
+                || composerBottom > keyboardTop
+                || composerBottom <= 0
+                || !composer.isShown()
+                || list.getAdapter().getItemCount() != 0)
+            throw new IllegalStateException("Invalid initial chat layout");
+    }
+
+    private void layout() {
+        View root = nav.getView();
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, WIDTH, HEIGHT);
+        root.getViewTreeObserver().dispatchOnPreDraw();
+    }
+
+    // Only the subtitle is reserved. The real ChatAvatarContainer draws it.
+    private void mark() {
+        View label = chat.getAvatarContainer().getSubtitleTextView();
+        if (label instanceof SimpleTextView v) v.setText("ПОСТАНОВКА");
+        else if (label instanceof AnimatedTextView v) v.setText("ПОСТАНОВКА", false);
+        else throw new IllegalStateException("Unsupported subtitle");
+        label.setVisibility(View.VISIBLE);
+    }
+
+    private void updateDraft(long ms) throws Exception {
+        while (nextDraft < plan.drafts.size() && plan.drafts.get(nextDraft).at() <= ms) {
+            var draft = plan.drafts.get(nextDraft++);
+            composer.setFieldText(draft.text(), true, false);
+            composer.checkSendButton(false);
+            if (composer.getEditField() == null
+                    || !draft.text().equals(composer.getEditText().toString())
+                    || composer.getCursorPosition() != draft.text().length())
+                throw new IllegalStateException("Native draft not applied");
+            drafts.put(
+                    new JSONObject()
+                            .put("atMs", draft.at())
+                            .put("cursorUtf16", composer.getCursorPosition()));
+        }
+    }
+
+    private void arrive(int n) throws Exception {
+        var row = plan.rows.get(nextRow);
+        var material = materials.get(row.localId());
+        MessageObject message =
+                material == null
+                        ? NativeRenderTest.message(
+                                row.text(), row.outgoing(), row.localId(), row.date())
+                        : NativeRenderTest.giftMessage(row, material);
+        ArrayList<MessageObject> incoming = new ArrayList<>();
+        incoming.add(message);
+        // Deliver to this fragment only. Telegram handles its date separator,
+        // grouping, stable IDs, layout and the native insertion transition.
+        chat.didReceivedNotification(
+                NotificationCenter.didReceiveNewMessages,
+                chat.getCurrentAccount(),
+                chat.getDialogId(),
+                incoming,
+                false,
+                0);
+        layout();
+        RecyclerView.ViewHolder holder = list.findViewHolderForAdapterPosition(0);
+        if (holder == null)
+            throw new IllegalStateException(
+                    "Missing bound row " + nextRow + " count=" + list.getChildCount());
+        View cell = holder.itemView;
+        if (cell instanceof ChatActionCell action
+                && material != null
+                && action.getMessageObject() == message) {
+            NativeRenderTest.bindGift(plan, row, action, material);
+        } else if (!(cell instanceof ChatMessageCell bubble)
+                || material != null
+                || bubble.getMessageObject() != message) {
+            throw new IllegalStateException("Adapter bound the wrong message: " + cell.getClass());
+        }
+        composer.getLocationInWindow(coordinates);
+        int height = cell.getHeight();
+        if (height > coordinates[1] - origin[1] - chat.getActionBar().getBottom() || height <= 0) {
+            Files.write(
+                    output.resolve("layout-error.txt"), row.id().getBytes(StandardCharsets.UTF_8));
+            throw new IllegalStateException("Row outside usable chat area");
+        }
+        if (message.getId() != row.localId()
+                || message.isOutOwner() != row.outgoing()
+                || message.messageOwner.date != row.date()
+                || message.getDialogId() != chat.getDialogId())
+            throw new IllegalStateException("Unexpected bound message");
+        plan.entered(nextRow, n, height);
+        nextRow++;
+        if (!(list.getItemAnimator() instanceof ChatListItemAnimator animator)
+                || animator.getMoveDuration() != plan.enterMs)
+            throw new IllegalStateException("Missing ChatListItemAnimator");
+        animator.runPendingAnimations();
+    }
+
+    private void frame(int n) throws Exception {
+        long ms = n * 1000L / plan.fps;
+        if (ms > clock) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(ms - clock));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            clock = ms;
+        }
+        updateDraft(ms);
+        if (nextRow < plan.rows.size() && plan.rows.get(nextRow).firstFrame() == n) arrive(n);
+        mark();
+        if (nav.getView().isLayoutRequested()) layout();
+        // Update only attached gift cells. RecyclerView may have recycled a
+        // previous row by now. Never draw into a receiver belonging to another item.
+        for (int i = 0; i < list.getChildCount(); i++) {
+            if (list.getChildAt(i) instanceof ChatActionCell cell
+                    && cell.getMessageObject() != null) {
+                int index = cell.getMessageObject().getId() - 1;
+                StudioPlan.GiftTrack gift = plan.gifts.get(index);
+                if (gift != null && !cell.getMessageObject().isDateObject)
+                    gift.update(ms - plan.rows.get(index).at());
+            }
+        }
+        int save = canvas.save();
+        screen.draw(canvas);
+        canvas.restoreToCount(save);
+        if (keyboard != null) keyboard.draw(canvas, ms, plan.offset);
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View cell = list.getChildAt(i);
+            MessageObject msg =
+                    cell instanceof ChatMessageCell bubble
+                            ? bubble.getMessageObject()
+                            : cell instanceof ChatActionCell service
+                                    ? service.getMessageObject()
+                                    : null;
+            if (msg == null || msg.isDateObject || msg.getId() <= 0 || msg.getId() > nextRow)
+                continue;
+            int idx = msg.getId() - 1;
+            var row = plan.rows.get(idx);
+            if (idx == nextRow - 1
+                    && ms < row.at() + plan.enterMs
+                    && cell.getTranslationY() > .1
+                    && cell.getTranslationY() < cell.getHeight() - .1) motion[idx]++;
+            StudioPlan.GiftTrack gift = plan.gifts.get(idx);
+            if (gift != null
+                    && ms >= row.at() + plan.enterMs
+                    && Math.abs(cell.getTranslationY()) < .2f) {
+                cell.getLocationInWindow(coordinates);
+                gift.observe(
+                        pixels,
+                        coordinates[1] - origin[1],
+                        n,
+                        chat.getActionBar().getBottom(),
+                        keyboardTop);
+            }
+        }
+    }
+
+    private void run(long start) throws Exception {
+        int fd = Integer.getInteger("studio.videoFd", -1);
+        if (fd < 3) throw new IllegalArgumentException("Invalid rawvideo descriptor");
+        long ready = System.nanoTime();
+        try (var stream = new FileOutputStream("/proc/self/fd/" + fd)) {
+            for (int n = 0; n < plan.frameCount; n++) {
+                frame(n);
+                raw.clear();
+                pixels.copyPixelsToBuffer(raw);
+                stream.write(raw.array());
+            }
+        }
+        long done = System.nanoTime();
+        if (nextRow != plan.rows.size() || nextDraft != plan.drafts.size())
+            throw new IllegalStateException("Incomplete native timeline");
+        JSONArray samples = new JSONArray();
+        for (int count : motion) {
+            if (count == 0) throw new IllegalStateException("No native insertion motion");
+            samples.put(count);
+        }
+        JSONObject gifts = new JSONObject();
+        for (var g : plan.gifts.values()) {
+            gifts.put(g.id, g.samples);
+        }
+        JSONObject info =
+                new JSONObject()
+                        .put("schema", "native-observations.v2")
+                        .put("planDigest", plan.hash)
+                        .put("frames", plan.frameCount)
+                        .put("missed", 0)
+                        .put("events", plan.observed)
+                        .put("assets", plan.media)
+                        .put("gifts", gifts)
+                        .put("drafts", drafts)
+                        .put("initializationMs", (ready - start) / 1000000)
+                        .put("captureMs", (done - ready) / 1000000)
+                        .put("screen", chat.getClass().getName())
+                        .put("adapter", list.getAdapter().getClass().getName())
+                        .put("rootView", screen.getClass().getName())
+                        .put("animationSamples", samples)
+                        .put("chatDate", plan.chatDate)
+                        .put("composerBottom", composerBottom)
+                        .put("keyboardTop", keyboardTop)
+                        .put("animator", ChatListItemAnimator.class.getSimpleName())
+                        .put("animatorMs", list.getItemAnimator().getMoveDuration())
+                        .put("composer", ChatActivityEnterView.class.getSimpleName())
+                        .put("pixelFormat", rawFormat);
+        Files.write(
+                output.resolve("observations.json"),
+                info.toString().getBytes(StandardCharsets.UTF_8));
+    }
+}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telegramchat-studio"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local staged chat video production"
 requires-python = ">=3.11"
 dependencies = ["jsonschema>=4.21,<5", "regex>=2024.5", "Pillow>=11,<14"]

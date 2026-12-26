@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,8 +31,8 @@ final class StudioPlan {
     final Map<Integer, GiftTrack> gifts = new HashMap<>();
     private final Map<String,String> manifests = new HashMap<>();
     final Path root;
-    final String hash, selfName, otherName, keyboardManifest;
-    final int fps, frameCount, offset;
+    final String hash, selfName, otherName, keyboardManifest, chatDate;
+    final int fps, frameCount, offset, enterMs;
     final long durationMs;
     final JSONArray observed = new JSONArray();
     final JSONArray media = new JSONArray();
@@ -61,12 +60,13 @@ final class StudioPlan {
         fps = output.getInt("fps");
         durationMs = output.getLong("durationMs");
         frameCount = plan.getInt("frameCount");
+        enterMs = plan.getInt("enterMs");
         require("render-plan.v1".equals(plan.getString("schema"))
-            && "studio-1.0".equals(plan.getString("compiler"))
+            && "studio-1.1".equals(plan.getString("compiler"))
             && "ПОСТАНОВКА".equals(plan.getString("label"))
             && "android-xhdpi-dark-v1".equals(output.getString("profile"))
             && output.getInt("width") == 720 && output.getInt("height") == 1600
-            && plan.getInt("enterMs") == 250 && (fps == 24 || fps == 30)
+            && enterMs == 250 && (fps == 24 || fps == 30)
             && frameCount == (durationMs * fps + 999) / 1000, "Incompatible plan");
         JSONArray assets = plan.getJSONArray("assets");
         for (int i = 0; i < assets.length(); i++) {
@@ -102,18 +102,21 @@ final class StudioPlan {
             require(text.length() == d.getInt("cursorUtf16"), "Invalid cursor");
             drafts.add(new Draft(d.getLong("atMs"),text));
         }
+        chatDate = plan.getString("chatDate");
+        java.time.LocalDate day = java.time.LocalDate.parse(chatDate);
         JSONArray events = plan.getJSONArray("events");
         for (int i = 0; i < events.length(); i++) {
             JSONObject e = events.getJSONObject(i);
             String time = e.getString("chatTime");
             int hour = Integer.parseInt(time.substring(0,2)), minute = Integer.parseInt(time.substring(3));
-            java.util.Calendar c = new java.util.GregorianCalendar(2025,11,25,hour,minute,0);
+            int timestamp = Math.toIntExact(day.atTime(hour,minute).toEpochSecond(java.time.ZoneOffset.UTC));
+            require(timestamp > 0, "Invalid chat date");
             long at = e.getLong("atMs");
             int first = e.getInt("firstFrame");
             require(e.getInt("localRowId") == i+1 && (at*fps+999)/1000 == first && first < frameCount
                 && (i == 0 || at >= rows.get(i-1).at()+250), "Invalid row ordering");
             rows.add(new Row(e.getString("id"), i+1, at, first, e.getString("senderId").equals(self),
-                (int)(c.getTimeInMillis()/1000), e.optString("text", ""), e.optString("asset", "")));
+                timestamp, e.optString("text", ""), e.optString("asset", "")));
         }
         require(!rows.isEmpty(), "Empty plan");
     }

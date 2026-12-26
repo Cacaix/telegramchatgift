@@ -82,7 +82,7 @@ studio/
   adapters/                    Чтение JSON, файлы, SQLite, JVM, FFmpeg и проверка
   wire.py, errors.py           Формат снимка и публичная диагностика
   resources/                   Демонстрационные анимации и эталон пометки
-telegram-native-renderer-hd/   Существующий движок и адаптер StudioPlan
+telegram-native-renderer-hd/   Адаптер StudioPlan и захват экрана ChatActivity
 telegram-gift-importer/        Подготовка кэша отдельно от выпуска
 florisboard-native-jvm/        Отдельная запись клавиатуры
 docs/contracts/, docs/examples/  Схема входа и примеры
@@ -91,7 +91,7 @@ tests/, tools/                 Испытания и подготовка сре
 
 В каждом контексте `domain.py` содержит правила, а `application.py` — операции и контракты зависимостей. Координатор написан на Python. [Точка сборки](../studio/cli.py) связывает [постановку](../studio/staging/application.py), [медиатеку](../studio/media/application.py) и [выпуск](../studio/production/application.py). Интерфейсы описаны через `Protocol`. На границах передаются идентификаторы и сериализованные снимки. Для проверки и планирования не создаётся экземпляр движка.
 
-**Граница платформы.** Программа работает на компьютере. Оформление Telegram для Android — свойство единственного реализованного профиля `android-xhdpi-dark-v1`. [Адаптер отрисовки](../studio/adapters/native.py) использует JVM под Linux, в Windows он доступен через WSL. Другая реализация потребует соответствующего профиля, проверок совместимости, эталона пометки и тестов изображения. Правила времени, задания и повторных запросов от Android не зависят.
+**Граница платформы.** Программа работает на компьютере. Оформление Telegram для Android — свойство единственного реализованного профиля `android-xhdpi-dark-v1`. [Адаптер отрисовки](../studio/adapters/native.py) использует JVM под Linux, в Windows он доступен через WSL. В JVM [хост](../telegram-native-renderer-hd/fixture/ChatActivityCapture.java) открывает штатный `ChatActivity` с пустой историей. Экран получает локальные события и сам отрисовывает диалог. [Порядок запуска и ограничения](implementation.md#chat-activity). Правила времени, задания и повторных запросов от Android не зависят.
 
 ## Где искать подробности
 

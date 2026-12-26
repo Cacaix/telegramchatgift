@@ -149,6 +149,17 @@ class StageTest(unittest.TestCase):
             host.assert_not_called()
             self.assertFalse((Path(root) / "production").exists())
 
+    def test_calendar_dates_and_telegram_timestamp_boundaries(self):
+        scene = example()
+        self.assertEqual(self.plan(scene)["chatDate"], "2025-12-25")
+        revised = self.plan({**scene, "chatDate": "2024-02-29"})
+        self.assertEqual(revised["chatDate"], "2024-02-29")
+        self.assertNotEqual(self.plan(scene)["sceneDigest"], revised["sceneDigest"])
+        for day in ("2025-02-29", "2025-11-31", "1969-12-31", "2038-01-19"):
+            self.problem({**scene, "chatDate": day}, "INVALID_TIMELINE", "/chatDate")
+        self.problem({**scene, "chatDate": "01/02/2025"}, "BAD_INPUT", "/chatDate")
+        self.plan({**scene, "chatDate": "2038-01-18"})
+
     def test_exact_grid(self):
         for fps in (24, 30):
             for ms in (*range(1100), 65_535, 2_147_483_647):
@@ -251,6 +262,12 @@ class StageTest(unittest.TestCase):
     def test_no_infrastructure_imports_in_domain(self):
         for file in (ROOT / "studio").glob("*/domain.py"):
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Attribute):
+                    self.assertNotIn(node.attr, {"now", "today", "utcnow"})
+                if isinstance(node, ast.ImportFrom) and node.module == "datetime":
+                    # Pure Gregorian calendar arithmetic is allowed. Wall clocks are not.
+                    self.assertEqual([n.name for n in node.names], ["date"])
+                    continue
                 if isinstance(node, ast.Import):
                     names = [n.name for n in node.names]
                 elif isinstance(node, ast.ImportFrom):

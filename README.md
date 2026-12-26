@@ -9,7 +9,7 @@
 ```powershell
 .\studio.ps1 doctor
 .\studio.ps1 validate docs/examples/minimal.scene.json
-.\studio.ps1 render docs/examples/minimal.scene.json --key example-evening-001
+.\studio.ps1 render docs/examples/minimal.scene.json --key chat-evening-01
 ```
 
 Для сцены с подарком и записанным вводом один раз импортируйте локальные материалы.
@@ -17,17 +17,19 @@
 ```powershell
 .\studio.ps1 import --source demo
 .\studio.ps1 plan docs/examples/floris.scene.json --json
-.\studio.ps1 render docs/examples/floris.scene.json --key example-floris-001
+.\studio.ps1 render docs/examples/floris.scene.json --key chat-floris-01
 ```
 
 На подготовленном Linux запустите `source ~/.cache/telegramchat/venv/bin/activate` и используйте `studio` вместо `.\studio.ps1`. Для новой машины см. [установку и проверку среды](docs/implementation.md#setup).
 
-**Платформа.** Это CLI для компьютера. Сцену и план можно проверить обычным Python на Windows или Linux. Для выпуска подключён существующий движок, который воспроизводит оформление Telegram для Android. Его сборка требует Linux x86_64, JDK и Android SDK. Телефон, эмулятор и APK для пользователя не требуются. Подробнее о [выборе движка](docs/architecture/decisions.md#renderer).
+**Платформа.** Это CLI для компьютера. Сцену и план можно проверить обычным Python на Windows или Linux. При выпуске Robolectric открывает штатный `org.telegram.ui.ChatActivity` из исходников Telegram для Android. Экран сам размещает сообщения, разделитель даты и поле ввода. Клавиатуру программа берёт из локальной записи или статического профиля. Для сборки нужны Linux x86_64, JDK и Android SDK. Телефон, эмулятор и APK для пользователя не требуются. Подробнее о [выборе движка](docs/architecture/decisions.md#renderer).
+
+Если вы обновляете уже собранный проект, один раз выполните в WSL `bash tools/prepare-host.sh --build`. Для нового плана используйте новый ключ. Подробнее о [сборке и работе ChatActivity](docs/implementation.md#chat-activity).
 
 ## Своя сцена
 
 1. Скопируйте [две реплики](docs/examples/minimal.scene.json), [статическую клавиатуру с подарком](docs/examples/static.scene.json) или [запись трёх ответов](docs/examples/floris.scene.json). В примере с записью текст и моменты отправки ответов связаны с профилем. Для произвольного диалога начните с двух реплик.
-2. Измените `participants`, `text` и `atMs`. Поле `atMs` задаёт время появления в ролике в миллисекундах, `chatTime` задаёт часы в чате. Между строками оставьте минимум 250 мс. Последняя анимация должна успеть завершиться.
+2. Измените `participants`, `text` и `atMs`. Поле `atMs` задаёт время появления в ролике в миллисекундах, `chatTime` задаёт часы в чате. Необязательное поле `chatDate` задаёт день переписки в формате `YYYY-MM-DD`. По умолчанию это 25 декабря 2025 года. Между строками оставьте минимум 250 мс. Последняя анимация должна успеть завершиться.
 3. Запустите `validate`, затем `render` с новым ключом. Повтор того же плана с тем же ключом возвращает прежнее задание. Изменённый план с прежним ключом даёт `KEY_CONFLICT`.
 
 В конце `render` выводит ID задания и три пути. В Windows откройте `.studio\results\<ID>\` в папке проекта. Внутри лежат **video.mp4**, **contact.png** и **receipt.json**. Внешний вид и читаемость проверьте по кадрам. Команда `status <ID> --json` показывает историю, а `recover` сверяет незавершённые попытки после сбоя. Все команды используют один и тот же `--workspace`, по умолчанию `.studio`.

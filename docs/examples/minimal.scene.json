@@ -1,6 +1,7 @@
 {
   "schema": "scene.v1",
   "id": "evening",
+  "chatDate": "2025-12-25",
   "purpose": "private-demo",
   "participants": [
     { "id": "sasha", "name": "Саша" },

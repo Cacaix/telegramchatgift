@@ -159,6 +159,39 @@ def offline_storage(s):
 """)
 
 
+def offline_chat(s):
+    # A recorded IME is already open at frame zero. Apply its insets on the
+    # native layout path without scheduling an extra Android opening animation.
+    call = "        windowInsetsStateHolder.setInsets(insets);"
+    if s.count(call) != 1:
+        raise ValueError("Pinned ChatActivity inset path changed")
+    return s.replace(call, """        if (Boolean.getBoolean("telegram.renderer.offline") && System.getProperty("studio.input") != null) {
+            windowInsetsStateHolder.setInsetsWithoutAnimation(insets);
+        } else {
+            windowInsetsStateHolder.setInsets(insets);
+        }""")
+
+
+def offline_emoji_pack(s):
+    # Robolectric cannot open an APK's compressed asset as a file descriptor.
+    # Map the very same pack from the Gradle merged assets instead. All EPK3
+    # validation, decoding and the glyph cache remain Telegram's original code.
+    begin = s.index("        try (AssetFileDescriptor afd =")
+    end = s.index("        buffer.order(", begin)
+    return s[:begin] + """
+        if (Boolean.getBoolean("telegram.renderer.offline")) {
+            try (FileInputStream stream = new FileInputStream(
+                    "build/intermediates/assets/debugUnitTest/mergeDebugUnitTestAssets/emoji.pack")) {
+                long length = stream.getChannel().size();
+                if (length < HEADER_SIZE || length > Integer.MAX_VALUE) {
+                    throw new IOException("Invalid local emoji pack length");
+                }
+                buffer = stream.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, length);
+            }
+        } else {
+""" + s[begin:end] + "        }\n" + s[end:]
+
+
 def remove_media_ndk():
     # Upstream configures even androidTest-only native modules during the
     # composite build's dependency substitution. They are unused at runtime.
@@ -182,6 +215,8 @@ remove_media_ndk()
 edit("TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java", no_network)
 edit("TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java", controller)
 edit("TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java", offline_storage)
+edit("TMessagesProj/src/main/java/org/telegram/messenger/EmojiPack.java", offline_emoji_pack)
+edit("TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java", offline_chat)
 dest = UPSTREAM / "TMessagesProj/src/test/java/org/telegram/renderer/NativeRenderTest.java"
 dest.parent.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(ROOT / "fixture/NativeRenderTest.java", dest)
@@ -196,3 +231,4 @@ shutil.copyfile(ROOT / "fixture/KeyboardCaptureLayer.java", dest.with_name("Keyb
 
 shutil.copyfile(ROOT / "fixture/FlorisBoardMotion.java", dest.with_name("FlorisBoardMotion.java"))
 shutil.copyfile(ROOT / "fixture/StudioPlan.java", dest.with_name("StudioPlan.java"))
+shutil.copyfile(ROOT / "fixture/ChatActivityCapture.java", dest.with_name("ChatActivityCapture.java"))

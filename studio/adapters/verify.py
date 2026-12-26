@@ -19,26 +19,29 @@ from studio.wire import Snapshot, digest
 
 from .native import environment, process
 
-LABEL_BOX = (252, 108, 440, 140)
-LABEL_SHA = "6457da0ea79b1ac25f32c77bbea13573e659fe6080473bc2e688ce32eb41ad7c"
+LABEL_BOX = (216, 108, 404, 140)
+LABEL_SHA = "c70d9a9c00847d57b79f074b7332dc860b4d3af38913e80850a8ce224f9a6a4c"
+LEGACY_BOX = (252, 108, 440, 140)
+LEGACY_SHA = "6457da0ea79b1ac25f32c77bbea13573e659fe6080473bc2e688ce32eb41ad7c"
 
 
 def fail(message, code="VIDEO_INVALID"):
     raise Problem(code, message, stage="verify", exit_code=4)
 
 
-def reference_label() -> Image.Image:
+def reference_label(*, legacy=False) -> Image.Image:
+    name = "label.gray" if legacy else "chat-activity-label.gray"
     try:
-        data = (Path(__file__).resolve().parents[1] / "resources/label.gray").read_bytes()
+        data = (Path(__file__).resolve().parents[1] / "resources" / name).read_bytes()
     except OSError:
         fail("Нет эталона пометки.", "CHECK_UNAVAILABLE")
-    if digest(data) != LABEL_SHA:
+    if digest(data) != (LEGACY_SHA if legacy else LABEL_SHA):
         fail("Эталон пометки изменён.", "CHECK_UNAVAILABLE")
     return Image.frombytes("L", (188, 32), data)
 
 
-def label_error(frame: Image.Image, ref: Image.Image) -> float:
-    actual = frame.crop(LABEL_BOX).convert("L")
+def label_error(frame: Image.Image, ref: Image.Image, *, legacy=False) -> float:
+    actual = frame.crop(LEGACY_BOX if legacy else LABEL_BOX).convert("L")
     # Compare each letter band as well as the entire subtitle. A replacement
     # colored bar, blank frame or an erased part of the text must not pass.
     diff = ImageChops.difference(actual, ref)
@@ -108,6 +111,21 @@ def check_observations(stats: dict, snapshot: Snapshot):
         or stats["composer"] != "ChatActivityEnterView"
     ):
         fail("Наблюдения нативного хоста не совпали с планом.")
+    if plan["compiler"] == "studio-1.1":
+        samples = stats["animationSamples"]
+        if (
+            stats["schema"] != "native-observations.v2"
+            or stats["screen"] != "org.telegram.ui.ChatActivity"
+            or stats["rootView"] != "org.telegram.ui.ChatActivity$ChatActivityFragmentView"
+            or stats["adapter"] != "org.telegram.ui.ChatActivity$ChatActivityAdapter"
+            or stats["chatDate"] != plan["chatDate"]
+            or not 0 < stats["composerBottom"] <= stats["keyboardTop"] <= 1600
+            or len(samples) != len(rows)
+            or any(type(n) is not int or n < 1 for n in samples)
+        ):
+            fail("Не подтверждены штатный экран чата, его геометрия или анимации.")
+    elif plan["compiler"] != "studio-1.0":
+        fail("Неизвестная версия плана.")
     if {r["id"] for r in rows if r["kind"] == "gift"} != set(stats["gifts"]):
         fail("Неполный список областей подарков.")
 
@@ -221,7 +239,8 @@ class OutputVerifier:
         plan = snapshot.read()
         file = folder / "video.mp4"
         tmp = folder.parent
-        label = reference_label()
+        legacy = plan["compiler"] == "studio-1.0"
+        label = reference_label(legacy=legacy)
         try:
             check_observations(observations, snapshot)
             motion = Motion(observations, plan)
@@ -278,7 +297,7 @@ class OutputVerifier:
                 command, stage="verify", cwd=folder, tmp=tmp, stdout=sp.PIPE, inherited=(lease,)
             ) as decoder:
                 for i, frame in enumerate(_frames(decoder.stdout, self.host.timeout)):
-                    value = label_error(frame, label)
+                    value = label_error(frame, label, legacy=legacy)
                     if value > 14:
                         fail(f"В кадре {i} не подтверждена пометка «ПОСТАНОВКА».", "LABEL_MISSING")
                     peak = max(value, peak)

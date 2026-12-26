@@ -15,7 +15,7 @@ from pathlib import Path
 
 from studio.adapters.files import lock_file
 from studio.adapters.native import NativeHost, environment
-from studio.adapters.verify import OutputVerifier
+from studio.adapters.verify import OutputVerifier, check_observations
 from studio.errors import Problem
 from studio.wire import Snapshot, canonical
 
@@ -89,6 +89,16 @@ class NativeAcceptance(unittest.TestCase):
         self.assertEqual(self.receipt["checks"]["video"]["frames"], 315)
         self.assertEqual(self.receipt["checks"]["labelFrames"], 315)
         self.assertGreaterEqual(self.receipt["checks"]["giftMotion"]["g1"]["aligned"], 5)
+        self.assertEqual(self.observations["schema"], "native-observations.v2")
+        self.assertEqual(self.observations["screen"], "org.telegram.ui.ChatActivity")
+        self.assertEqual(self.observations["adapter"], "org.telegram.ui.ChatActivity$ChatActivityAdapter")
+        self.assertEqual(
+            self.observations["rootView"], "org.telegram.ui.ChatActivity$ChatActivityFragmentView"
+        )
+        self.assertEqual(self.observations["chatDate"], "2025-12-25")
+        self.assertLessEqual(self.observations["composerBottom"], self.observations["keyboardTop"])
+        self.assertEqual(len(self.observations["animationSamples"]), 8)
+        self.assertTrue(all(n > 0 for n in self.observations["animationSamples"]))
         self.assertEqual(len(self.observations["drafts"]), 12)
         self.assertEqual(self.observations["events"][6]["firstFrame"], 197)
         self.assertEqual(self.observations["events"][6]["localRowId"], 7)
@@ -102,6 +112,18 @@ class NativeAcceptance(unittest.TestCase):
             if file.is_file():
                 self.assertNotIn(self.marker.encode(), file.read_bytes())
         self.assertNotIn("BOT_TOKEN", environment(self.root))
+
+    def test_reject_incomplete_native_evidence(self):
+        for key, invalid in [
+            ("screen", "android.app.Activity"),
+            ("rootView", "android.view.View"),
+            ("adapter", "androidx.recyclerview.widget.RecyclerView$Adapter"),
+            ("animationSamples", [0] * len(self.observations["events"])),
+            ("composerBottom", self.observations["keyboardTop"] + 1),
+            ("chatDate", "2024-01-01"),
+        ]:
+            with self.subTest(key=key), self.assertRaises(Problem):
+                check_observations({**self.observations, key: invalid}, self.plan)
 
     def test_native_variants(self):
         for name, scene, count in [
@@ -119,6 +141,46 @@ class NativeAcceptance(unittest.TestCase):
                     self.assertEqual(checks["giftMotion"], "not_applicable")
                 elif name == "floris24":
                     self.assertEqual(receipt["observations"]["events"][6]["firstFrame"], 158)
+
+    def test_custom_date_and_grouped_messages(self):
+        scene = example()
+        scene["chatDate"] = "2024-02-29"
+        scene["participants"][1]["name"] = "Я"
+        for i, row in enumerate(scene["events"]):
+            row.update(senderId="mira", atMs=500 * i)
+        path = self.root / "grouped.json"
+        path.write_bytes(canonical(scene))
+        result = self.invoke("render", path, "--key", "grouped")[-1]
+        obs = json.loads(Path(result["paths"]["receipt"]).read_bytes())["observations"]
+        self.assertEqual(obs["chatDate"], "2024-02-29")
+        self.assertEqual([e["firstFrame"] for e in obs["events"]], [0, 15])
+        self.assertFalse(any(e["outgoing"] for e in obs["events"]))
+
+    def test_scrolled_gifts_and_recycled_cells(self):
+        scene = example()
+        scene["output"].update(fps=24, durationMs=6200)
+        scene["events"] = []
+        for i in range(13):
+            row = {
+                "id": f"row{i}",
+                "senderId": "sasha" if i % 2 or i == 6 else "mira",
+                "atMs": i * 400,
+                "chatTime": "19:01",
+                "kind": "message",
+            }
+            if i in (0, 6, 12):
+                row.update(kind="gift", asset="moon-demo@1" if i == 6 else "star-demo@1")
+            else:
+                row["text"] = f"Сообщение {i} из длинной переписки. Проверяем прокрутку."
+            scene["events"].append(row)
+        path = self.root / "scroll.json"
+        path.write_bytes(canonical(scene))
+        result = self.invoke("render", path, "--key", "scroll")[-1]
+        receipt = json.loads(Path(result["paths"]["receipt"]).read_bytes())
+        self.assertEqual(len(receipt["observations"]["animationSamples"]), 13)
+        motion = receipt["checks"]["giftMotion"]
+        self.assertEqual(set(motion), {"row0", "row6", "row12"})
+        self.assertTrue(all(gift["aligned"] >= 5 for gift in motion.values()))
 
     def test_long_text_fails_safely(self):
         scene = example()
@@ -174,7 +236,7 @@ class NativeAcceptance(unittest.TestCase):
         self._invalid(
             [
                 "-vf",
-                r"drawbox=x=250:y=106:w=192:h=36:color=black:t=fill:enable=eq(n\,67)",
+                r"drawbox=x=214:y=106:w=192:h=36:color=black:t=fill:enable=eq(n\,67)",
                 "-c:v",
                 "libx264",
                 "-preset",

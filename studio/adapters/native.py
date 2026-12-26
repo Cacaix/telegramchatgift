@@ -115,6 +115,8 @@ class NativeHost:
             self.tc / "libtelegram-host-lottie.so",
             self.tc / "libtelegram-host-mesh.so",
             self.tc / "studio-classes/org/telegram/renderer/StudioPlan.class",
+            self.tc / "studio-classes/org/telegram/renderer/ChatActivityCapture.class",
+            self.project / "build/intermediates/assets/debugUnitTest/mergeDebugUnitTestAssets/emoji.pack",
             self.tc / "android-runtime/android-all-instrumented-15-robolectric-14663667-2-i7.jar",
             self.root / "profiles/android-high-contrast-outline.properties",
             self.project / "build.gradle",
@@ -130,6 +132,7 @@ class NativeHost:
         versions = {
             "telegram": "4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7",
             "robolectric": "4.18.1",
+            "screen": "org.telegram.ui.ChatActivity",
             "api": 35,
             "tlottie": "59164037c284f877c75b9b791d2cdd098b4352a9",
         }
@@ -317,7 +320,7 @@ class NativeHost:
             stats = json.loads((work / "observations.json").read_bytes())
             if (
                 stats["planDigest"] != sha
-                or stats["schema"] != "native-observations.v1"
+                or stats["schema"] != "native-observations.v2"
                 or any(type(stats[k]) is not int or stats[k] < 0 for k in ("initializationMs", "captureMs"))
             ):
                 raise ValueError("Invalid observations")

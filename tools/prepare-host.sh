@@ -49,6 +49,10 @@ if [[ "$mode" == --build ]]; then
     bash scripts/build-host-lottie.sh
     bash scripts/build-host-mesh.sh
     bash scripts/run-native.sh
+    sha256sum scripts/prepare.py > "$d/studio-patches.sha256"
+elif ! sha256sum --status -c "$d/studio-patches.sha256"; then
+    echo 'Telegram patches have changed or were never built. Run tools/prepare-host.sh --build.' >&2
+    exit 1
 fi
 [[ -s "$d/studio-classpath.txt" ]] || { echo 'Missing runtime. Run --build first.' >&2; exit 1; }
 mkdir -p "$d/studio-classes" "$d/android-runtime"
