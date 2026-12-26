@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "provenance": "public-third-party-mirror-private-demo",
+  "demo_only": true,
+  "display_label": "STAGED DEMO — NOT AN ACTUAL TRANSACTION",
+  "private_demo_only": true,
+  "commercial_rights_claimed": false,
+  "type": "regular",
+  "title": "Love Heart",
+  "model_name": null,
+  "pattern_name": null,
+  "backdrop": null,
+  "source_evidence": {
+    "source": "independent published Changes archive, not official API retrieval",
+    "catalog_gift_id": "5170145012310081615",
+    "catalog_stars": 15,
+    "catalog_reference": "https://gift-club.github.io/telegram-gifts-dataset/gift-collections/",
+    "official_api_schema": "https://core.telegram.org/constructor/starGift",
+    "archive_record": "https://cdn.changes.tg/gifts/originals/5170145012310081615/",
+    "mirror_references": [
+      "https://github.com/denzyve/cdn-telegram-gifts/blob/4b00e2536ff85e4e02cc244a13ab1bc1d5b9d046/assets/tgs/gift_5170145012310081615.tgs",
+      "https://github.com/ssamy2/TelegramGiftsAssests/blob/af66c9bed144e581241bc95635b42eb86f108fd2/tgs/by_id/5170145012310081615.tgs"
+    ],
+    "rights_caveat": "Public visibility does not grant commercial reuse rights. No rights claimed; private technical staging only."
+  },
+  "animation": {
+    "path": "animation.json",
+    "sha256": "333ffd5b09fb2b34b885d6ba60e96727f958bc86185a17ca0439ae5700d3b9ea",
+    "size": 153798,
+    "format": "lottie",
+    "catalog_asset_sha256": "6a39536d22fbde6a8dd149cbe548703021d0df9b9a0e6f8866951b02404730ba",
+    "catalog_asset_size": 25528,
+    "catalog_asset_url": "https://cdn.changes.tg/gifts/originals/5170145012310081615/Original.tgs",
+    "timeline": {
+      "width": 512,
+      "height": 512,
+      "fps": 60.0,
+      "frame_count": 179,
+      "in_point": 30.0,
+      "out_point": 209.0
+    },
+    "source_tgs": {
+      "path": "heart.tgs",
+      "sha256": "6a39536d22fbde6a8dd149cbe548703021d0df9b9a0e6f8866951b02404730ba",
+      "size": 25528
+    }
+  },
+  "stars": 15
+}

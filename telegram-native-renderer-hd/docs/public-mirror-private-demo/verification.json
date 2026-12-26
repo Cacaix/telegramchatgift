@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "purpose": "private staged technical demonstration only; not evidence of gift receipt, real transfer or ownership",
+  "commercial_reuse_rights_verified": false,
+  "live_authenticated_api_used": false,
+  "official_metadata_reference": "https://t.me/nft/PlushPepe-900",
+  "official_metadata_visual_attributes": {
+    "title": "Plush Pepe",
+    "model": "Yellow Hug",
+    "backdrop": "Steel Grey",
+    "symbol": "Star"
+  },
+  "regular_asset_exact_match": {
+    "gift_id": "5170145012310081615",
+    "title": "Love Heart",
+    "stars": 15,
+    "source_refs": [
+      "https://cdn.changes.tg/gifts/originals/5170145012310081615/Original.tgs",
+      "https://github.com/denzyve/cdn-telegram-gifts/blob/4b00e2536ff85e4e02cc244a13ab1bc1d5b9d046/assets/tgs/gift_5170145012310081615.tgs",
+      "https://github.com/ssamy2/TelegramGiftsAssests/blob/af66c9bed144e581241bc95635b42eb86f108fd2/tgs/by_id/5170145012310081615.tgs"
+    ],
+    "all_three_files_byte_identical": true,
+    "compressed_sha256": "6a39536d22fbde6a8dd149cbe548703021d0df9b9a0e6f8866951b02404730ba",
+    "decoded_sha256": "333ffd5b09fb2b34b885d6ba60e96727f958bc86185a17ca0439ae5700d3b9ea",
+    "compressed_size": 25528
+  },
+  "collectible_asset_validation": {
+    "model": "Yellow Hug",
+    "model_catalog_document_id": "5424953443317998789",
+    "model_archive": "https://cdn.changes.tg/gifts/models/Plush%20Pepe/Yellow%20Hug.tgs",
+    "symbol": "Star",
+    "symbol_archive": "https://cdn.changes.tg/gifts/patterns/Plush%20Pepe/Star.tgs",
+    "backdrop_catalog": "https://cdn.changes.tg/gifts/backdrops.json",
+    "backdrop_id": 44,
+    "RGB": [
+      9937580,
+      6517372,
+      3360082,
+      14673128
+    ],
+    "caveat": "Official public metadata names match exactly; archive binaries valid but not independently byte-verified against live authenticated Telegram or Fragment endpoints."
+  },
+  "sources_notes": "Public static archive and two pinned public GitHub asset data files; no credentials; no scraping private user content; no ownership information copied. Telegram artist artwork rights not inferred from public availability."
+}

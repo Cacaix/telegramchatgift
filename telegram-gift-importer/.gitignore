@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.packages/
+.deps/
+.cache/
+*.session*
+*.env
+demo-output/
+live-output/
+official-ready/
+bot-api-fixture-output/

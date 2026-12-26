@@ -1,0 +1,580 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 34c4cbd..27375cd 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -52,8 +52,7 @@ kotlin {
+ android {
+     namespace = "dev.patrickgold.florisboard"
+     compileSdk = projectCompileSdk.toInt()
+-    buildToolsVersion = tools.versions.buildTools.get()
+-    ndkVersion = tools.versions.ndk.get()
++    buildToolsVersion = "36.0.0"
+ 
+     compileOptions {
+         sourceCompatibility = JavaVersion.VERSION_11
+@@ -168,19 +167,28 @@ android {
+             isIncludeAndroidResources = true
+         }
+         unitTests.all {
+-            it.useJUnitPlatform()
++            it.useJUnit()
+         }
+     }
+ }
+ 
+ tasks.withType<Test> {
+-    useJUnitPlatform()
++    useJUnit()
++    // Reuse a caller-supplied verified Android framework cache; no extra SDK copy.
++    val roboM2 = System.getenv("FLORIS_ROBO_M2")
++    if (roboM2 != null) systemProperty("maven.repo.local", roboM2)
++    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+ }
+ 
+ dependencies {
+     val composeBom = platform(libs.androidx.compose.bom)
+     implementation(composeBom)
+-    // testImplementation(composeBom)
++    testImplementation(composeBom)
++    testImplementation("junit:junit:4.13.2")
++    testImplementation("org.robolectric:robolectric:4.18.1")
++    testImplementation("androidx.compose.ui:ui-test-junit4")
++    debugImplementation("androidx.compose.ui:ui-test-manifest")
++    testImplementation(libs.androidx.test.ext)
+     // androidTestImplementation(composeBom)
+ 
+     implementation(libs.androidx.activity.compose)
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt
+index 31a5cc4..07ac480 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt
+@@ -63,7 +63,7 @@ class FlorisApplication : Application() {
+     companion object {
+         init {
+             try {
+-                System.loadLibrary("fl_native")
++                // Host-only build: skip unused native dummy smoke call.
+             } catch (_: Exception) {
+             }
+         }
+@@ -96,7 +96,7 @@ class FlorisApplication : Application() {
+             )
+             CrashUtility.install(this)
+             FlorisEmojiCompat.init(this)
+-            flogError { "dummy result: ${dummyAdd(3,4)}" }
++            // Host-only build: no native dummy function needed.
+ 
+             if (!UserManagerCompat.isUserUnlocked(this)) {
+                 cacheDir?.deleteContentsRecursively()
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/TextInputLayout.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/TextInputLayout.kt
+index a3d56cf..adf099c 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/TextInputLayout.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/TextInputLayout.kt
+@@ -45,6 +45,8 @@ import org.florisboard.lib.snygg.ui.SnyggIcon
+ @Composable
+ fun TextInputLayout(
+     modifier: Modifier = Modifier,
++    // Host-only test seam for tagging the existing native keyboard subtree.
++    keyboardModifier: Modifier = Modifier,
+ ) {
+     val context = LocalContext.current
+     val keyboardManager by context.keyboardManager()
+@@ -79,7 +81,7 @@ fun TextInputLayout(
+                             painter = painterResource(R.drawable.ic_incognito),
+                         )
+                     }
+-                    TextKeyboardLayout(evaluator = evaluator)
++                    TextKeyboardLayout(modifier = keyboardModifier, evaluator = evaluator)
+                 }
+             }
+         }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/lib/io/AssetManager.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/lib/io/AssetManager.kt
+index 09c02cc..2304d74 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/lib/io/AssetManager.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/lib/io/AssetManager.kt
+@@ -103,7 +103,11 @@ private fun FlorisRef.list(appContext: Context, files: Boolean, dirs: Boolean) =
+     when {
+         !files && !dirs -> listOf()
+         isAssets -> {
+-            appContext.assets.list(relativePath)?.mapNotNull { fileName ->
++            // Host-only transport adapter: Robolectric's packaged asset listing
++            // returns recursive paths where a real Android AssetManager returns
++            // immediate children. Normalize only the directory enumeration;
++            // the actual bundled extension JSON and layout deserialization remain upstream.
++            appContext.assets.list(relativePath)?.map { it.substringBefore('/') }?.distinct()?.mapNotNull { fileName ->
+                 val subList = appContext.assets.list("${relativePath}/$fileName") ?: return@mapNotNull null
+                 when {
+                     files && dirs || files && subList.isEmpty() || dirs && subList.isNotEmpty() -> {
+diff --git a/build.gradle.kts b/build.gradle.kts
+index 1b2652d..8782025 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -22,7 +22,6 @@ plugins {
+     alias(libs.plugins.kotlin.jvm) apply false
+     alias(libs.plugins.kotlin.plugin.compose) apply false
+     alias(libs.plugins.kotlin.serialization) apply false
+-    alias(libs.plugins.kotlinx.kover) apply false
+     alias(libs.plugins.ksp) apply false
+     alias(libs.plugins.mikepenz.aboutlibraries) apply false
+ }
+diff --git a/lib/android/build.gradle.kts b/lib/android/build.gradle.kts
+index d62d751..56b73f1 100644
+--- a/lib/android/build.gradle.kts
++++ b/lib/android/build.gradle.kts
+@@ -36,6 +36,7 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     namespace = "org.florisboard.lib.android"
+     compileSdk = projectCompileSdk.toInt()
+ 
+diff --git a/lib/android/src/main/kotlin/org/florisboard/lib/android/AndroidAssetsManager.kt b/lib/android/src/main/kotlin/org/florisboard/lib/android/AndroidAssetsManager.kt
+index 0e36d04..cc99429 100644
+--- a/lib/android/src/main/kotlin/org/florisboard/lib/android/AndroidAssetsManager.kt
++++ b/lib/android/src/main/kotlin/org/florisboard/lib/android/AndroidAssetsManager.kt
+@@ -107,7 +107,9 @@ fun AndroidAssetManager.copyRecursively(path: String, dst: FsDir) {
+ 
+ private fun AndroidAssetManager.copyApkAssets(base: String, path: String, dst: FsDir) {
+     val apkAssetsPath = if (base.isBlank()) path else if (path.isBlank()) base else "$base/$path"
+-    val list = this.list(apkAssetsPath) ?: return
++    // Host-only transport repair: match Android's immediate-child enumeration
++    // when Robolectric AssetManager returns flattened descendant paths.
++    val list = this.list(apkAssetsPath)?.map { it.substringBefore('/') }?.distinct() ?: return
+     if (list.isEmpty()) {
+         // Is file
+         val file = dst.subFile(path)
+diff --git a/lib/color/build.gradle.kts b/lib/color/build.gradle.kts
+index 907748f..c8b2a27 100644
+--- a/lib/color/build.gradle.kts
++++ b/lib/color/build.gradle.kts
+@@ -20,6 +20,7 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     namespace = "org.florisboard.lib.color"
+     compileSdk = projectCompileSdk.toInt()
+ 
+diff --git a/lib/compose/build.gradle.kts b/lib/compose/build.gradle.kts
+index 0461c8c..0dcc57a 100644
+--- a/lib/compose/build.gradle.kts
++++ b/lib/compose/build.gradle.kts
+@@ -35,6 +35,7 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     namespace = "org.florisboard.lib.compose"
+     compileSdk = projectCompileSdk.toInt()
+ 
+diff --git a/lib/kotlin/build.gradle.kts b/lib/kotlin/build.gradle.kts
+index e000c13..6b406aa 100644
+--- a/lib/kotlin/build.gradle.kts
++++ b/lib/kotlin/build.gradle.kts
+@@ -19,7 +19,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+ 
+ plugins {
+     alias(libs.plugins.kotlin.jvm)
+-    alias(libs.plugins.kotlinx.kover)
+ }
+ 
+ val projectGroupId: String by project
+@@ -57,9 +56,6 @@ tasks.withType<Test> {
+     useJUnitPlatform()
+ }
+ 
+-kover {
+-    useJacoco()
+-}
+ 
+ dependencies {
+     implementation(libs.kotlinx.serialization.json)
+diff --git a/lib/native/build.gradle.kts b/lib/native/build.gradle.kts
+index a8d0fc3..4210878 100644
+--- a/lib/native/build.gradle.kts
++++ b/lib/native/build.gradle.kts
+@@ -31,22 +31,13 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     namespace = "org.florisboard.libnative"
+     compileSdk = projectCompileSdk.toInt()
+-    ndkVersion = tools.versions.ndk.get()
+ 
+     defaultConfig {
+         minSdk = projectMinSdk.toInt()
+ 
+-        externalNativeBuild {
+-            cmake {
+-                targets("fl_native")
+-                arguments(
+-                    "-DCMAKE_ANDROID_API=$minSdk",
+-                )
+-            }
+-        }
+-
+         ndk {
+             //abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+         }
+@@ -79,12 +70,7 @@ android {
+         }
+     }
+ 
+-    externalNativeBuild {
+-        cmake {
+-            version = tools.versions.cmake.get()
+-            path("src/main/rust/CMakeLists.txt")
+-        }
+-    }
++
+ }
+ 
+ tasks.named("clean") {
+diff --git a/lib/snygg/build.gradle.kts b/lib/snygg/build.gradle.kts
+index d1856cb..ae9fdc4 100644
+--- a/lib/snygg/build.gradle.kts
++++ b/lib/snygg/build.gradle.kts
+@@ -22,7 +22,6 @@ plugins {
+     alias(libs.plugins.kotlin.android)
+     alias(libs.plugins.kotlin.plugin.compose)
+     alias(libs.plugins.kotlin.serialization)
+-    alias(libs.plugins.kotlinx.kover)
+ }
+ 
+ val projectMinSdk: String by project
+@@ -39,6 +38,7 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     namespace = "org.florisboard.lib.snygg"
+     compileSdk = projectCompileSdk.toInt()
+ 
+@@ -80,9 +80,6 @@ tasks.withType<Test> {
+     useJUnitPlatform()
+ }
+ 
+-kover {
+-    useJacoco()
+-}
+ 
+ dependencies {
+     implementation(projects.lib.android)
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index 9c82fde..8d77e62 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -17,16 +17,23 @@
+ rootProject.name = "FlorisBoard"
+ 
+ pluginManagement {
++    resolutionStrategy { eachPlugin {
++        if (requested.id.id.startsWith("com.android.")) useModule("com.android.tools.build:gradle:${requested.version}")
++    } }
+     repositories {
+-        gradlePluginPortal()
+-        google()
++        maven("https://dl.google.com/dl/android/maven2/") {
++            content { includeGroupByRegex("com\\.android(\\..*)?|androidx\\..*|com\\.google\\.android(\\..*)?|com\\.google\\.testing\\.platform(\\..*)?") }
++        }
+         mavenCentral()
++        gradlePluginPortal()
+     }
+ }
+ 
+ dependencyResolutionManagement {
+     repositories {
+-        google()
++        maven("https://dl.google.com/dl/android/maven2/") {
++            content { includeGroupByRegex("com\\.android(\\..*)?|androidx\\..*|com\\.google\\.android(\\..*)?|com\\.google\\.testing\\.platform(\\..*)?") }
++        }
+         mavenCentral()
+         // Uncomment the following if testing snapshots from Maven Central
+         maven("https://central.sonatype.com/repository/maven-snapshots/")
+@@ -50,3 +57,13 @@ include(":lib:compose")
+ include(":lib:kotlin")
+ include(":lib:native")
+ include(":lib:snygg")
++
++// Host-only reproducible substitute: upstream snapshot artifact expired; exact timestamp-near source clone.
++includeBuild("../jetpref") {
++    dependencySubstitution {
++        substitute(module("dev.patrickgold.jetpref:jetpref-datastore-model")).using(project(":datastore-model"))
++        substitute(module("dev.patrickgold.jetpref:jetpref-datastore-model-processor")).using(project(":datastore-model-processor"))
++        substitute(module("dev.patrickgold.jetpref:jetpref-datastore-ui")).using(project(":datastore-ui"))
++        substitute(module("dev.patrickgold.jetpref:jetpref-material-ui")).using(project(":material-ui"))
++    }
++}
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt
+new file mode 100644
+index 0000000..afd6761
+--- /dev/null
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt
+@@ -0,0 +1,265 @@
++/* Host proof for FlorisBoard v0.5.2 (Apache-2.0); only fictional text, no system IME session. */
++package dev.patrickgold.florisboard.host
++
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import androidx.activity.ComponentActivity
++import android.os.Looper
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.requiredSize
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.asAndroidBitmap
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.test.*
++import androidx.compose.ui.test.junit4.createAndroidComposeRule
++import androidx.compose.ui.unit.dp
++import dev.patrickgold.florisboard.FlorisApplication
++import dev.patrickgold.florisboard.R
++import org.florisboard.lib.compose.ProvideLocalizedResources
++import dev.patrickgold.florisboard.app.FlorisPreferenceStore
++import dev.patrickgold.florisboard.ime.keyboard.KeyboardMode
++import dev.patrickgold.florisboard.ime.keyboard.KeyData
++import dev.patrickgold.florisboard.ime.input.InputKeyEventReceiver
++import kotlinx.coroutines.runBlocking
++import dev.patrickgold.florisboard.ime.keyboard.ProvideKeyboardRowBaseHeight
++import dev.patrickgold.florisboard.ime.popup.GlobalStateNumPopupsShowing
++import dev.patrickgold.florisboard.ime.text.TextInputLayout
++import dev.patrickgold.florisboard.ime.text.keyboard.TextKeyboard
++import dev.patrickgold.florisboard.ime.text.keyboard.TextKeyboardLayout
++import dev.patrickgold.florisboard.ime.theme.FlorisImeTheme
++import dev.patrickgold.florisboard.ime.theme.FlorisImeUi
++import dev.patrickgold.florisboard.ime.theme.ThemeMode
++import dev.patrickgold.florisboard.lib.FlorisLocale
++import java.io.File
++import org.florisboard.lib.snygg.ui.SnyggBox
++import org.json.JSONObject
++import org.json.JSONArray
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.Shadows.shadowOf
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++
++@RunWith(RobolectricTestRunner::class)
++@Config(application = FlorisApplication::class, sdk = [35], qualifiers = "ru-rRU-w360dp-h800dp-night-xhdpi")
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++class HostKeyboardCaptureTest {
++    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
++
++    private fun waitFor(description: String, pred: () -> Boolean) {
++        try {
++            compose.waitUntil(30_000L, pred)
++        } catch (e: Throwable) {
++            val app = RuntimeEnvironment.getApplication() as FlorisApplication
++            val ext=app.extensionManager.value
++            val manager=app.keyboardManager.value
++            System.err.println("HOST $description; prefs=${app.preferenceStoreLoaded.value}; app asset keyboard filenames=${app.assets.list("ime/keyboard")?.take(8)?.joinToString()}; extensions=${ext.keyboardExtensions.value?.map { it.meta.id }}; presets=${manager.resources.subtypePresets.value?.size}; layouts=${manager.resources.layouts.value?.size}; evaluator=${manager.activeEvaluator.value.version}")
++            throw AssertionError("Timed out waiting for $description",e)
++        }
++    }
++
++    private fun hasVisualDetail(bitmap: Bitmap): Boolean {
++        val values = mutableSetOf<Int>()
++        for (y in 0 until bitmap.height step 4) for (x in 0 until bitmap.width step 4) {
++            values.add(bitmap.getPixel(x,y))
++            if (values.size > 20) return true
++        }
++        return false
++    }
++
++    private fun capture(out: File, name: String, tag: String): Int {
++        val node = compose.onNodeWithTag(tag)
++        val direct = runCatching { node.captureToImage().asAndroidBitmap() }.getOrNull()
++        // Native Android Bitmap/Canvas fallback only if test PixelCopy is unavailable.
++        // Draw the same actual attached Compose view, then crop its measured bounds.
++        val bitmap = if (direct != null && hasVisualDetail(direct)) direct else {
++            val bounds = node.fetchSemanticsNode().boundsInWindow
++            compose.runOnIdle {
++                val decor = compose.activity.window.decorView
++                val origin = IntArray(2).also { decor.getLocationInWindow(it) }
++                val full = Bitmap.createBitmap(decor.width,decor.height,Bitmap.Config.ARGB_8888)
++                decor.draw(Canvas(full))
++                Bitmap.createBitmap(full, Math.round(bounds.left)-origin[0],Math.round(bounds.top)-origin[1],
++                    Math.round(bounds.width), Math.round(bounds.height))
++            }
++        }
++        assertEquals(720, bitmap.width)
++        assertTrue("actual keyboard visual detail",hasVisualDetail(bitmap))
++        assertTrue("opaque native window background", (bitmap.getPixel(0,0) ushr 24)==255)
++        File(out, name).outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
++        return bitmap.height
++    }
++
++    @Test fun originalKeyboardWithMotionEvents() = runCapture(full = false)
++
++    @Test fun originalFullKeyboardWithMotionEvents() = runCapture(full = true)
++
++    private fun runCapture(full: Boolean) {
++        val app = RuntimeEnvironment.getApplication() as FlorisApplication
++        waitFor("preferences") { app.preferenceStoreLoaded.value }
++        // Explicitly drive original asset indexing in the detached host app.
++        app.extensionManager.value.init()
++        val manager = app.keyboardManager.value
++        val subtypeManager = app.subtypeManager.value
++        waitFor("original bundled keyboard extensions") {
++            app.extensionManager.value.keyboardExtensions.value.orEmpty().size >= 4
++        }
++        // In the detached JVM, the original manager's initial Main.immediate LiveData
++        // observer has not consumed the loaded index yet. Invoke the exact same
++        // original parser once with original extension objects; no synthetic assets.
++        val resources = manager.resources
++        val parse = resources.javaClass.declaredMethods.first { it.name == "parseKeyboardExtensions" }
++        parse.isAccessible = true
++        parse.invoke(resources, app.extensionManager.value.keyboardExtensions.value!!)
++        shadowOf(Looper.getMainLooper()).idle()
++        waitFor("official Russian subtype") { subtypeManager.getSubtypePresetForLocale(FlorisLocale.from("ru")) != null }
++        val preset = subtypeManager.getSubtypePresetForLocale(FlorisLocale.from("ru"))!!
++        subtypeManager.addSubtype(preset.toSubtype())
++        waitFor("active Russian subtype") { subtypeManager.activeSubtype.primaryLocale.language == "ru" }
++        // Use original evaluator recomputation, retaining original layout merger,
++        // per-key compute(), label calculation and popup mapping.
++        val update = manager.javaClass.declaredMethods.first { it.name == "updateActiveEvaluators" && it.parameterCount == 1 }
++        update.isAccessible = true
++        update.invoke(manager, { Unit })
++        waitFor("Russian active layout") {
++            val evaluator = manager.activeEvaluator.value
++            evaluator.version >= 0 && evaluator.keyboard.mode == KeyboardMode.CHARACTERS && evaluator.subtype.primaryLocale.language == "ru" &&
++                (evaluator.keyboard as TextKeyboard).keyCount > 30
++        }
++        val prefs by FlorisPreferenceStore
++        runBlocking {
++            prefs.keyboard.popupEnabled.set(true)
++            prefs.glide.enabled.set(false)
++            prefs.keyboard.longPressDelay.set(5000)
++            prefs.theme.mode.set(ThemeMode.ALWAYS_NIGHT)
++            prefs.smartbar.enabled.set(true)
++        }
++        waitFor("original bundled theme extension") {
++            app.extensionManager.value.themes.value.orEmpty().any { it.meta.id == "org.florisboard.themes" }
++        }
++        val themeManager=app.themeManager.value
++        runBlocking { themeManager.updateActiveTheme() }
++        val loadedTheme=themeManager.activeThemeInfo.value
++        assertEquals("Actual Floris night theme; load failure: ${loadedTheme.loadFailure?.cause}","floris_night",loadedTheme.config.id)
++        assertNull(loadedTheme.loadFailure)
++        val actualEvents = mutableListOf<Pair<String,KeyData>>()
++        // Detached visual proof: record original dispatcher event data in a neutral sink,
++        // do not connect to any application or real IME InputConnection.
++        manager.inputEventDispatcher.keyEventReceiver = object : InputKeyEventReceiver {
++            override fun onInputKeyDown(data: KeyData) { actualEvents.add("down" to data) }
++            override fun onInputKeyUp(data: KeyData) { actualEvents.add("up" to data) }
++            override fun onInputKeyRepeat(data: KeyData) { actualEvents.add("repeat" to data) }
++            override fun onInputKeyCancel(data: KeyData) { actualEvents.add("cancel" to data) }
++        }
++        compose.setContent {
++            val evaluator by manager.activeEvaluator.collectAsState()
++            // The same original LocalResources provider used by FlorisImeService.ImeUiWrapper.
++            ProvideLocalizedResources(app, appName=R.string.app_name) {
++                ProvideKeyboardRowBaseHeight {
++                    FlorisImeTheme {
++                        Box(Modifier.requiredSize(360.dp,400.dp).background(Color.Transparent).testTag("keyboard-capture")) {
++                            SnyggBox(elementName = FlorisImeUi.Window.elementName,
++                                modifier=Modifier.align(Alignment.BottomCenter), allowClip=false) {
++                                if (full) {
++                                    TextInputLayout(Modifier.testTag("native-ime"), keyboardModifier=Modifier.testTag("native-keys"))
++                                } else {
++                                    TextKeyboardLayout(Modifier.testTag("native-keys"), evaluator=evaluator, isPreview=false)
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        compose.waitForIdle()
++        val out=File(System.getProperty("user.dir"), if (full) "build/host-capture-full" else "build/host-capture").also { it.mkdirs() }
++        val tag = if (full) "native-ime" else "native-keys"
++        val keyboardHeight = capture(out,"idle.png",tag)
++        val frames=JSONArray().put(JSONObject().put("t_ms",0).put("path","idle.png").put("width",720).put("height",keyboardHeight))
++        val draft=JSONArray().put(JSONObject().put("t_ms",0).put("text",""))
++        val keyCodes=JSONArray()
++        val bursts=JSONArray()
++        var allEmitted=""
++        var eventIndex=0
++        var startMs=0
++        val phrases=if (full) listOf("да","спс","рад") else listOf("м")
++        fun sample(time: Int,name: String) {
++            assertEquals(keyboardHeight,capture(out,name,tag))
++            frames.put(JSONObject().put("t_ms",time).put("path",name).put("width",720).put("height",keyboardHeight))
++        }
++        for ((group,phrase) in phrases.withIndex()) {
++            val groupDraft=JSONArray().put(JSONObject().put("t_ms",startMs).put("text",""))
++            if (group>0) {
++                draft.put(JSONObject().put("t_ms",startMs).put("text",""))
++                sample(startMs,"group-$group-idle.png")
++            }
++            var emittedText=""
++            for ((i,ch) in phrase.withIndex()) {
++                val keyboard = manager.activeEvaluator.value.keyboard as TextKeyboard
++                val key = keyboard.keys().asSequence().first { it.computedData.code == ch.code || it.computedData.code == ch.uppercaseChar().code }
++                val pos = Offset((key.touchBounds.left+key.touchBounds.right)/2, (key.touchBounds.top+key.touchBounds.bottom)/2)
++                assertTrue("actual computed key geometry", pos.x > 0 && pos.y > 0)
++                keyCodes.put(key.computedData.code)
++                compose.onNodeWithTag("native-keys").performTouchInput { down(pos) }
++                compose.waitForIdle()
++                assertTrue("original pressed key state", key.isPressed)
++                assertTrue("original popup rendered", GlobalStateNumPopupsShowing.value > 0)
++                val suffix=if (full) "-$group-$i" else ""
++                val time=startMs+400*i
++                sample(time+80,"down$suffix.png")
++                assertTrue("actual held key",key.isPressed)
++                sample(time+160,"hold$suffix.png")
++                compose.onNodeWithTag("native-keys").performTouchInput { up() }
++                compose.waitForIdle()
++                assertFalse("original release state", key.isPressed)
++                assertEquals(0,GlobalStateNumPopupsShowing.value)
++                val releaseMs=time+300
++                sample(releaseMs,"up$suffix.png")
++                assertEquals(listOf("down","up"), actualEvents.drop(eventIndex).map { it.first })
++                eventIndex+=2
++                val emitted = actualEvents.last().second.asString(false)
++                assertEquals("original lowercase dispatcher payload",ch.toString(),emitted)
++                emittedText += emitted
++                allEmitted += emitted
++                draft.put(JSONObject().put("t_ms",releaseMs).put("text",emittedText))
++                groupDraft.put(JSONObject().put("t_ms",releaseMs).put("text",emittedText))
++            }
++            assertEquals(phrase,emittedText)
++            if (full) {
++                // Scripted *local* send boundary used only by the staged Telegram video.
++                // No actual IME service, message send, account or InputConnection invoked.
++                val sendMs=startMs+400*phrase.length+200
++                bursts.put(JSONObject().put("start_ms",startMs).put("send_ms",sendMs)
++                    .put("text",emittedText).put("draft_events",groupDraft))
++                sample(sendMs,"group-$group-send-boundary.png")
++                startMs=sendMs+700
++            } else {
++                startMs=500*phrase.length+400
++            }
++        }
++        compose.waitForIdle()
++        val duration=startMs
++        sample(duration,"idle-after.png")
++        assertEquals(phrases.joinToString(""),allEmitted)
++        assertEquals(phrases.joinToString("").flatMap { listOf("down","up") },actualEvents.map { it.first })
++        val manifest = JSONObject().put("source_commit","2e82060251897226c0739b9f52d1d051b02305fb")
++            .put("release","v0.5.2").put("locale","ru-RU").put("mode","original-compose-pointer-events").put("duration_ms",duration)
++            .put("timeline","scripted-samples-not-realtime-recording").put("navigation", JSONObject().put("included_in_crop",false).put("reference_bottom_px",0))
++            .put("width_px",720).put("height_px",keyboardHeight).put("key_code",keyCodes.getInt(0)).put("key_codes",keyCodes)
++            .put("frames",frames).put("draft_events",draft)
++            .put("actual_dispatched_text",allEmitted).put("text_commit_verified",false).put("event_trace_verified",true)
++            .put("includes_original_smartbar",full)
++        if (full) manifest.put("bursts",bursts).put("send_boundaries","scripted-local-demo-only")
++        File(out,"trace.json").writeText(manifest.toString(2))
++    }
++}

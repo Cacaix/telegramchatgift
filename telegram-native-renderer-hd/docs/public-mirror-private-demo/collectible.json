@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "provenance": "public-third-party-mirror-private-demo",
+  "demo_only": true,
+  "display_label": "STAGED DEMO — NOT AN ACTUAL TRANSACTION",
+  "private_demo_only": true,
+  "commercial_rights_claimed": false,
+  "type": "collectible",
+  "title": "Plush Pepe",
+  "model_name": "Yellow Hug",
+  "pattern_name": "Star",
+  "backdrop": {
+    "name": "Steel Grey",
+    "center_color": 9937580,
+    "edge_color": 6517372,
+    "pattern_color": 3360082,
+    "text_color": 14673128
+  },
+  "source_evidence": {
+    "source": "independent published Changes archive, matched to previously observed official public collectible metadata; not live API retrieval",
+    "public_reference": "https://t.me/nft/PlushPepe-900",
+    "verified_public_visual_attributes": {
+      "title": "Plush Pepe",
+      "model": "Yellow Hug",
+      "backdrop": "Steel Grey",
+      "pattern": "Star"
+    },
+    "model_document_id": "5424953443317998789",
+    "model_catalog": "https://cdn.changes.tg/gifts/models/Plush%20Pepe/models.json",
+    "pattern_catalog": "https://cdn.changes.tg/gifts/patterns/Plush%20Pepe/patterns.json",
+    "backdrop_catalog": "https://cdn.changes.tg/gifts/backdrops.json",
+    "backdrop_id": 44,
+    "official_api_schema": "https://core.telegram.org/api/gifts",
+    "rights_caveat": "Public visibility does not grant commercial reuse rights. No rights claimed; private technical staging only. No account, owner, transfer, purchase or real receipt."
+  },
+  "animation": {
+    "path": "animation.json",
+    "sha256": "c1827d008f150bdb49b0a3ab76fde425545c3fc5a07b5cb4e0932f0753be554d",
+    "size": 185129,
+    "format": "lottie",
+    "catalog_asset_sha256": "98ee443c8abfe45f612384437dde300cf0ce3717c6624e2cff0981b113311f4e",
+    "catalog_asset_size": 17157,
+    "catalog_asset_url": "https://cdn.changes.tg/gifts/models/Plush%20Pepe/Yellow%20Hug.tgs",
+    "timeline": {
+      "width": 512,
+      "height": 512,
+      "fps": 60.0,
+      "frame_count": 180,
+      "in_point": 0.0,
+      "out_point": 180.0
+    },
+    "source_tgs": {
+      "path": "yellow-hug.tgs",
+      "sha256": "98ee443c8abfe45f612384437dde300cf0ce3717c6624e2cff0981b113311f4e",
+      "size": 17157
+    }
+  },
+  "pattern": {
+    "path": "pattern.json",
+    "sha256": "e444ea6171d2814937895ed1db19d228319b522c24aa0f3a89e64604724cf799",
+    "size": 1630,
+    "format": "lottie",
+    "catalog_asset_sha256": "9678602ac0a06c7255e1ae357edd8a543a5cbe4f2465a3f0952eb879436dff2c",
+    "catalog_asset_size": 817,
+    "catalog_asset_url": "https://cdn.changes.tg/gifts/patterns/Plush%20Pepe/Star.tgs",
+    "timeline": {
+      "width": 512,
+      "height": 512,
+      "fps": 60.0,
+      "frame_count": 180,
+      "in_point": 0.0,
+      "out_point": 180.0
+    },
+    "source_tgs": {
+      "path": "star-pattern.tgs",
+      "sha256": "9678602ac0a06c7255e1ae357edd8a543a5cbe4f2465a3f0952eb879436dff2c",
+      "size": 817
+    }
+  }
+}

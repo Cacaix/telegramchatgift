@@ -1,0 +1,44 @@
+[
+  {
+    "width": 256,
+    "height": 256,
+    "frames": 179,
+    "fps": 60,
+    "parse_ms": 3.873,
+    "render_total_ms": 275.55,
+    "mean_frame_ms": 1.539,
+    "max_frame_ms": 4.936,
+    "asset": "Love-Heart",
+    "actual_live_official_source": true,
+    "distinct_frames": 179,
+    "source_json_sha256": "333ffd5b09fb2b34b885d6ba60e96727f958bc86185a17ca0439ae5700d3b9ea"
+  },
+  {
+    "width": 256,
+    "height": 256,
+    "frames": 180,
+    "fps": 60,
+    "parse_ms": 2.018,
+    "render_total_ms": 670.017,
+    "mean_frame_ms": 3.722,
+    "max_frame_ms": 6.582,
+    "asset": "Plush-Pepe-Yellow-Hug",
+    "actual_live_official_source": true,
+    "distinct_frames": 180,
+    "source_json_sha256": "c1827d008f150bdb49b0a3ab76fde425545c3fc5a07b5cb4e0932f0753be554d"
+  },
+  {
+    "width": 256,
+    "height": 256,
+    "frames": 1,
+    "fps": 60,
+    "parse_ms": 0.081,
+    "render_total_ms": 0.291,
+    "mean_frame_ms": 0.291,
+    "max_frame_ms": 0.291,
+    "asset": "Plush-Pepe-Star",
+    "actual_live_official_source": true,
+    "distinct_frames": 1,
+    "source_json_sha256": "e444ea6171d2814937895ed1db19d228319b522c24aa0f3a89e64604724cf799"
+  }
+]

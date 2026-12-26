@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "verified_actual_live_bot_api": true,
+  "assets": [
+    {
+      "type": "regular",
+      "title": "Love Heart",
+      "provenance": "telegram-bot-api-readonly",
+      "acquisition_wall_s": 35.081,
+      "private_demo_only": true,
+      "commercial_rights_claimed": false,
+      "source_evidence": {
+        "asset_hashes_verified": true,
+        "catalog_stars": 15,
+        "live_api": true,
+        "live_authenticated_api_used": true,
+        "methods": [
+          "getAvailableGifts",
+          "getFile"
+        ],
+        "official_docs": "https://core.telegram.org/bots/api",
+        "rights_caveat": "Private technical staging only. No commercial reuse rights claimed; no actual gift transfer, purchase, or ownership.",
+        "source": "official Telegram Bot API read-only",
+        "title_source": "caller-supplied display label; Gift API has no name field"
+      },
+      "source_assets": {
+        "animation": {
+          "catalog_asset_sha256": "6a39536d22fbde6a8dd149cbe548703021d0df9b9a0e6f8866951b02404730ba",
+          "catalog_asset_size": 25528,
+          "sha256": "333ffd5b09fb2b34b885d6ba60e96727f958bc86185a17ca0439ae5700d3b9ea",
+          "size": 153798,
+          "timeline": {
+            "fps": 60.0,
+            "frame_count": 179,
+            "height": 512,
+            "in_point": 30.0,
+            "out_point": 209.0,
+            "width": 512
+          },
+          "catalog_asset_url": "https://core.telegram.org/bots/api#getfile"
+        }
+      },
+      "public_catalog_gift_id": "5170145012310081615",
+      "catalog_stars": 15,
+      "title_is_local_display_label": true
+    },
+    {
+      "type": "collectible",
+      "title": "Plush Pepe",
+      "provenance": "telegram-bot-api-readonly",
+      "acquisition_wall_s": 43.746,
+      "private_demo_only": true,
+      "commercial_rights_claimed": false,
+      "source_evidence": {
+        "asset_hashes_verified": true,
+        "live_api": true,
+        "live_authenticated_api_used": true,
+        "methods": [
+          "getUniqueGift",
+          "getFile"
+        ],
+        "official_docs": "https://core.telegram.org/bots/api",
+        "rights_caveat": "Private technical staging only. No commercial reuse rights claimed; no actual gift transfer, purchase, or ownership.",
+        "selection_verified": true,
+        "source": "official Telegram Bot API read-only",
+        "verified_public_visual_attributes": {
+          "backdrop": "Steel Grey",
+          "model": "Yellow Hug",
+          "pattern": "Star",
+          "title": "Plush Pepe"
+        }
+      },
+      "source_assets": {
+        "animation": {
+          "catalog_asset_sha256": "7688921fcb33d632ff724935807152628e78fe258ff87ea21e3cac2291a93d65",
+          "catalog_asset_size": 16690,
+          "sha256": "c1827d008f150bdb49b0a3ab76fde425545c3fc5a07b5cb4e0932f0753be554d",
+          "size": 185129,
+          "timeline": {
+            "fps": 60.0,
+            "frame_count": 180,
+            "height": 512,
+            "in_point": 0.0,
+            "out_point": 180.0,
+            "width": 512
+          },
+          "catalog_asset_url": "https://core.telegram.org/bots/api#getfile"
+        },
+        "pattern": {
+          "catalog_asset_sha256": "d654965ec3c28c2b8beba37de0e0f8b990c3afeba7ab69cada10e13704e801ad",
+          "catalog_asset_size": 817,
+          "sha256": "e444ea6171d2814937895ed1db19d228319b522c24aa0f3a89e64604724cf799",
+          "size": 1630,
+          "timeline": {
+            "fps": 60.0,
+            "frame_count": 180,
+            "height": 512,
+            "in_point": 0.0,
+            "out_point": 180.0,
+            "width": 512
+          },
+          "catalog_asset_url": "https://core.telegram.org/bots/api#getfile"
+        }
+      },
+      "model": "Yellow Hug",
+      "pattern": "Star",
+      "backdrop": {
+        "center_color": 9937580,
+        "edge_color": 6517372,
+        "name": "Steel Grey",
+        "pattern_color": 3360082,
+        "text_color": 14673128
+      },
+      "public_visual_inspection_reference": "https://t.me/nft/PlushPepe-900",
+      "real_serial_used": false
+    }
+  ],
+  "token_persisted": false,
+  "real_transaction": false
+}

@@ -1,0 +1,16 @@
+event 0 height 136 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 0 native interior at 26ms: translationY 124.144px of 136px
+event 1 height 89 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 1 native interior at 33ms: translationY 76.909px of 89px
+event 2 height 136 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 2 native interior at 33ms: translationY 117.523px of 136px
+event 3 height 89 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 3 native interior at 33ms: translationY 76.909px of 89px
+event 4 height 136 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 4 native interior at 33ms: translationY 117.523px of 136px
+event 5 height 89 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 5 native interior at 33ms: translationY 76.909px of 89px
+event 6 height 586 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 6 native interior at 16ms: translationY 565.649px of 586px
+event 7 height 89 native duration 250ms interpolator org.telegram.ui.Components.CubicBezierInterpolator
+event 7 native interior at 33ms: translationY 76.909px of 89px

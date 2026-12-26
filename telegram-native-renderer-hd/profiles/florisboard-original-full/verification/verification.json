@@ -1,0 +1,16 @@
+{
+  "codec": "h264",
+  "width": 720,
+  "height": 1600,
+  "fps": "30/1",
+  "decoded_frames": 315,
+  "duration_s": 10.5,
+  "audio_streams": 0,
+  "gift_crop_distinct_decoded_frames": 49,
+  "mp4_size_bytes": 2350974,
+  "sha256": "c2f45fa65ca0f62faf388ae7b5b8c2b0b47c22c72fcab274fbf09a60f2663588",
+  "qa_contact": "recording-qa-contact.png",
+  "keyboard_crop_distinct_decoded_frames": 95,
+  "typing_bursts": 3,
+  "native_composer_dispatch_trace_verified": true
+}

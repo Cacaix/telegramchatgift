@@ -1,0 +1,68 @@
+{
+  "schema": "telegram-demo-ime-motion/v1",
+  "kind": "florisboard-original-ui",
+  "provenance": "florisboard-original-compose",
+  "demo_only": true,
+  "static_layer": false,
+  "label": "STAGED DEMO — ORIGINAL FLORISBOARD CAPTURE",
+  "source": {
+    "release": "v0.5.2",
+    "commit": "2e82060251897226c0739b9f52d1d051b02305fb",
+    "license": "Apache-2.0",
+    "runtime": "Robolectric 4.18.1 native graphics API 35, FlorisBoard v0.5.2 original Compose TextKeyboardLayout and actual native pointer events"
+  },
+  "capture_evidence_sha256": "a66c9b9bfc29016d669ed9f570420c7c9b2ca649fc4c0f2f2d0cda9d87a299fe",
+  "actual_dispatcher_event_trace": true,
+  "direct_ime_text_commit_verified": false,
+  "timeline": "scripted-samples-not-realtime-recording",
+  "locale": "ru-RU",
+  "width_px": 720,
+  "height_px": 425,
+  "duration_ms": 900,
+  "navigation": {
+    "included_in_crop": false,
+    "reference_bottom_px": 0
+  },
+  "frames": [
+    {
+      "t_ms": 0,
+      "path": "frames/6cf66c3fccf7456776a0996261326bff682a9dc4f03ed9c1811abbf1dcd08e65.png",
+      "sha256": "6cf66c3fccf7456776a0996261326bff682a9dc4f03ed9c1811abbf1dcd08e65",
+      "size": 41337
+    },
+    {
+      "t_ms": 100,
+      "path": "frames/6ab71a0d9f9b3c42029404c7055155e33410e6f09670ca0b991a94493d520d6e.png",
+      "sha256": "6ab71a0d9f9b3c42029404c7055155e33410e6f09670ca0b991a94493d520d6e",
+      "size": 41660
+    },
+    {
+      "t_ms": 300,
+      "path": "frames/6ab71a0d9f9b3c42029404c7055155e33410e6f09670ca0b991a94493d520d6e.png",
+      "sha256": "6ab71a0d9f9b3c42029404c7055155e33410e6f09670ca0b991a94493d520d6e",
+      "size": 41660
+    },
+    {
+      "t_ms": 500,
+      "path": "frames/6cf66c3fccf7456776a0996261326bff682a9dc4f03ed9c1811abbf1dcd08e65.png",
+      "sha256": "6cf66c3fccf7456776a0996261326bff682a9dc4f03ed9c1811abbf1dcd08e65",
+      "size": 41337
+    },
+    {
+      "t_ms": 900,
+      "path": "frames/6cf66c3fccf7456776a0996261326bff682a9dc4f03ed9c1811abbf1dcd08e65.png",
+      "sha256": "6cf66c3fccf7456776a0996261326bff682a9dc4f03ed9c1811abbf1dcd08e65",
+      "size": 41337
+    }
+  ],
+  "draft_events": [
+    {
+      "t_ms": 0,
+      "text": ""
+    },
+    {
+      "t_ms": 500,
+      "text": "м"
+    }
+  ]
+}

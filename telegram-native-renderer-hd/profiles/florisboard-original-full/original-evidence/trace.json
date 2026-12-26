@@ -1,0 +1,331 @@
+{
+  "source_commit": "2e82060251897226c0739b9f52d1d051b02305fb",
+  "release": "v0.5.2",
+  "locale": "ru-RU",
+  "mode": "original-compose-pointer-events",
+  "duration_ms": 5900,
+  "timeline": "scripted-samples-not-realtime-recording",
+  "navigation": {
+    "included_in_crop": false,
+    "reference_bottom_px": 0
+  },
+  "width_px": 720,
+  "height_px": 505,
+  "key_code": 1076,
+  "key_codes": [
+    1076,
+    1072,
+    1089,
+    1087,
+    1089,
+    1088,
+    1072,
+    1076
+  ],
+  "frames": [
+    {
+      "t_ms": 0,
+      "path": "idle.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 80,
+      "path": "down-0-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 160,
+      "path": "hold-0-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 300,
+      "path": "up-0-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 480,
+      "path": "down-0-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 560,
+      "path": "hold-0-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 700,
+      "path": "up-0-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 1000,
+      "path": "group-0-send-boundary.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 1700,
+      "path": "group-1-idle.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 1780,
+      "path": "down-1-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 1860,
+      "path": "hold-1-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2000,
+      "path": "up-1-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2180,
+      "path": "down-1-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2260,
+      "path": "hold-1-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2400,
+      "path": "up-1-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2580,
+      "path": "down-1-2.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2660,
+      "path": "hold-1-2.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 2800,
+      "path": "up-1-2.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 3100,
+      "path": "group-1-send-boundary.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 3800,
+      "path": "group-2-idle.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 3880,
+      "path": "down-2-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 3960,
+      "path": "hold-2-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4100,
+      "path": "up-2-0.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4280,
+      "path": "down-2-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4360,
+      "path": "hold-2-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4500,
+      "path": "up-2-1.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4680,
+      "path": "down-2-2.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4760,
+      "path": "hold-2-2.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 4900,
+      "path": "up-2-2.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 5200,
+      "path": "group-2-send-boundary.png",
+      "width": 720,
+      "height": 505
+    },
+    {
+      "t_ms": 5900,
+      "path": "idle-after.png",
+      "width": 720,
+      "height": 505
+    }
+  ],
+  "draft_events": [
+    {
+      "t_ms": 0,
+      "text": ""
+    },
+    {
+      "t_ms": 300,
+      "text": "д"
+    },
+    {
+      "t_ms": 700,
+      "text": "да"
+    },
+    {
+      "t_ms": 1700,
+      "text": ""
+    },
+    {
+      "t_ms": 2000,
+      "text": "с"
+    },
+    {
+      "t_ms": 2400,
+      "text": "сп"
+    },
+    {
+      "t_ms": 2800,
+      "text": "спс"
+    },
+    {
+      "t_ms": 3800,
+      "text": ""
+    },
+    {
+      "t_ms": 4100,
+      "text": "р"
+    },
+    {
+      "t_ms": 4500,
+      "text": "ра"
+    },
+    {
+      "t_ms": 4900,
+      "text": "рад"
+    }
+  ],
+  "actual_dispatched_text": "даспсрад",
+  "text_commit_verified": false,
+  "event_trace_verified": true,
+  "includes_original_smartbar": true,
+  "bursts": [
+    {
+      "start_ms": 0,
+      "send_ms": 1000,
+      "text": "да",
+      "draft_events": [
+        {
+          "t_ms": 0,
+          "text": ""
+        },
+        {
+          "t_ms": 300,
+          "text": "д"
+        },
+        {
+          "t_ms": 700,
+          "text": "да"
+        }
+      ]
+    },
+    {
+      "start_ms": 1700,
+      "send_ms": 3100,
+      "text": "спс",
+      "draft_events": [
+        {
+          "t_ms": 1700,
+          "text": ""
+        },
+        {
+          "t_ms": 2000,
+          "text": "с"
+        },
+        {
+          "t_ms": 2400,
+          "text": "сп"
+        },
+        {
+          "t_ms": 2800,
+          "text": "спс"
+        }
+      ]
+    },
+    {
+      "start_ms": 3800,
+      "send_ms": 5200,
+      "text": "рад",
+      "draft_events": [
+        {
+          "t_ms": 3800,
+          "text": ""
+        },
+        {
+          "t_ms": 4100,
+          "text": "р"
+        },
+        {
+          "t_ms": 4500,
+          "text": "ра"
+        },
+        {
+          "t_ms": 4900,
+          "text": "рад"
+        }
+      ]
+    }
+  ],
+  "send_boundaries": "scripted-local-demo-only"
+}

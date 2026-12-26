@@ -1,0 +1,20 @@
+{
+  "asset": {
+    "height_px": 580,
+    "mime": "image/png",
+    "path": "keyboard-88c3bb4f6270aeae3acff3d529c73dbf7a9b11867b38f791c09b555ffd91b01e.png",
+    "sha256": "88c3bb4f6270aeae3acff3d529c73dbf7a9b11867b38f791c09b555ffd91b01e",
+    "size": 39597,
+    "width_px": 720
+  },
+  "demo_only": true,
+  "kind": "generic-static",
+  "label": "STAGED DEMO — STATIC KEYBOARD LAYER",
+  "navigation": {
+    "included_in_crop": true,
+    "reference_bottom_px": 48
+  },
+  "provenance": "synthetic-demo",
+  "schema": "telegram-demo-ime/v1",
+  "static_layer": true
+}

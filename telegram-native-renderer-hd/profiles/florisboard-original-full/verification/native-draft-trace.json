@@ -1,0 +1,62 @@
+[
+  {
+    "t_ms": 0,
+    "text": "",
+    "cursor": 0
+  },
+  {
+    "t_ms": 700,
+    "text": "д",
+    "cursor": 1
+  },
+  {
+    "t_ms": 1100,
+    "text": "да",
+    "cursor": 2
+  },
+  {
+    "t_ms": 1400,
+    "text": "",
+    "cursor": 0
+  },
+  {
+    "t_ms": 2400,
+    "text": "с",
+    "cursor": 1
+  },
+  {
+    "t_ms": 2800,
+    "text": "сп",
+    "cursor": 2
+  },
+  {
+    "t_ms": 3200,
+    "text": "спс",
+    "cursor": 3
+  },
+  {
+    "t_ms": 3500,
+    "text": "",
+    "cursor": 0
+  },
+  {
+    "t_ms": 4500,
+    "text": "р",
+    "cursor": 1
+  },
+  {
+    "t_ms": 4900,
+    "text": "ра",
+    "cursor": 2
+  },
+  {
+    "t_ms": 5300,
+    "text": "рад",
+    "cursor": 3
+  },
+  {
+    "t_ms": 5600,
+    "text": "",
+    "cursor": 0
+  }
+]

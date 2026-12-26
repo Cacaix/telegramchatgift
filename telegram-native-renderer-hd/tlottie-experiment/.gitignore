@@ -1,0 +1,8 @@
+.src/
+.download/
+.rustup/
+.cargo/
+.target/
+.generated/
+frames/
+__pycache__/

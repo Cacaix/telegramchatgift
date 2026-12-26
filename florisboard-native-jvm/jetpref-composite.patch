@@ -1,0 +1,170 @@
+diff --git a/build.gradle.kts b/build.gradle.kts
+index a39b41c..db68091 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -3,8 +3,6 @@ plugins {
+     alias(libs.plugins.kotlin.multiplatform) apply false
+     alias(libs.plugins.kotlin.plugin.compose) apply false
+     alias(libs.plugins.ksp) apply false
+-    alias(libs.plugins.kover) apply false
+     alias(libs.plugins.agp.application) apply false
+     alias(libs.plugins.agp.library) apply false
+-    alias(libs.plugins.vanniktech.maven.publish) apply false
+ }
+diff --git a/datastore-model-processor/build.gradle.kts b/datastore-model-processor/build.gradle.kts
+index 065a272..94c5701 100644
+--- a/datastore-model-processor/build.gradle.kts
++++ b/datastore-model-processor/build.gradle.kts
+@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+ 
+ plugins {
+     alias(libs.plugins.kotlin.multiplatform)
+-    alias(libs.plugins.vanniktech.maven.publish)
+ }
+ 
+ kotlin {
+@@ -20,10 +19,3 @@ kotlin {
+         }
+     }
+ }
+-
+-mavenPublishing {
+-    val projectGroupId: String by project
+-    val artifactId = "jetpref-datastore-model-processor"
+-    val projectVersion: String by project
+-    coordinates(projectGroupId, artifactId, projectVersion)
+-}
+diff --git a/datastore-model/build.gradle.kts b/datastore-model/build.gradle.kts
+index 2f27944..2538348 100644
+--- a/datastore-model/build.gradle.kts
++++ b/datastore-model/build.gradle.kts
+@@ -3,9 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+ plugins {
+     alias(libs.plugins.kotlin.multiplatform)
+     alias(libs.plugins.ksp)
+-    alias(libs.plugins.kover)
+     alias(libs.plugins.agp.library)
+-    alias(libs.plugins.vanniktech.maven.publish)
+ }
+ 
+ kotlin {
+@@ -68,6 +66,7 @@ dependencies {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     val projectCompileSdk: String by project
+     val projectMinSdk: String by project
+ 
+@@ -88,10 +87,3 @@ android {
+ tasks.withType<Test> {
+     useJUnitPlatform()
+ }
+-
+-mavenPublishing {
+-    val projectGroupId: String by project
+-    val artifactId = "jetpref-datastore-model"
+-    val projectVersion: String by project
+-    coordinates(projectGroupId, artifactId, projectVersion)
+-}
+diff --git a/datastore-ui/build.gradle.kts b/datastore-ui/build.gradle.kts
+index 1e01b3b..1fa07bd 100644
+--- a/datastore-ui/build.gradle.kts
++++ b/datastore-ui/build.gradle.kts
+@@ -5,7 +5,6 @@ plugins {
+     alias(libs.plugins.kotlin.plugin.compose)
+     alias(libs.plugins.agp.library)
+     alias(libs.plugins.compose.multiplatform)
+-    alias(libs.plugins.vanniktech.maven.publish)
+ }
+ 
+ kotlin {
+@@ -31,6 +30,7 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     val projectCompileSdk: String by project
+     val projectMinSdk: String by project
+ 
+@@ -47,10 +47,3 @@ android {
+         targetCompatibility = JavaVersion.VERSION_11
+     }
+ }
+-
+-mavenPublishing {
+-    val projectGroupId: String by project
+-    val artifactId = "jetpref-datastore-ui"
+-    val projectVersion: String by project
+-    coordinates(projectGroupId, artifactId, projectVersion)
+-}
+diff --git a/material-ui/build.gradle.kts b/material-ui/build.gradle.kts
+index 013e49e..c599b5f 100644
+--- a/material-ui/build.gradle.kts
++++ b/material-ui/build.gradle.kts
+@@ -5,7 +5,6 @@ plugins {
+     alias(libs.plugins.kotlin.plugin.compose)
+     alias(libs.plugins.agp.library)
+     alias(libs.plugins.compose.multiplatform)
+-    alias(libs.plugins.vanniktech.maven.publish)
+ }
+ 
+ kotlin {
+@@ -33,6 +32,7 @@ kotlin {
+ }
+ 
+ android {
++    buildToolsVersion = "36.0.0"
+     val projectCompileSdk: String by project
+     val projectMinSdk: String by project
+ 
+@@ -53,10 +53,3 @@ android {
+ tasks.withType<Test> {
+     useJUnitPlatform()
+ }
+-
+-mavenPublishing {
+-    val projectGroupId: String by project
+-    val artifactId = "jetpref-material-ui"
+-    val projectVersion: String by project
+-    coordinates(projectGroupId, artifactId, projectVersion)
+-}
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index d7448a0..7a39752 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -1,17 +1,24 @@
+ rootProject.name = "JetPref"
+ 
+ pluginManagement {
++    resolutionStrategy { eachPlugin {
++        if (requested.id.id.startsWith("com.android.")) useModule("com.android.tools.build:gradle:${requested.version}")
++    } }
+     repositories {
+-        gradlePluginPortal()
+-        google()
++        maven("https://dl.google.com/dl/android/maven2/") {
++            content { includeGroupByRegex("com\\.android(\\..*)?|androidx\\..*|com\\.google\\.android(\\..*)?|com\\.google\\.testing\\.platform(\\..*)?") }
++        }
+         mavenCentral()
++        gradlePluginPortal()
+     }
+ }
+ 
+ dependencyResolutionManagement {
+     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+     repositories {
+-        google()
++        maven("https://dl.google.com/dl/android/maven2/") {
++            content { includeGroupByRegex("com\\.android(\\..*)?|androidx\\..*|com\\.google\\.android(\\..*)?|com\\.google\\.testing\\.platform(\\..*)?") }
++        }
+         mavenCentral()
+     }
+ }
+@@ -19,5 +26,5 @@ dependencyResolutionManagement {
+ include(":datastore-model")
+ include(":datastore-model-processor")
+ include(":datastore-ui")
+-include(":example")
++// Host proof: no example app
+ include(":material-ui")
