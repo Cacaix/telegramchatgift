@@ -18,3 +18,42 @@ services:
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 15s
+
+  miniapp:
+    build: ./miniapp
+    image: telegramchat-miniapp:local
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      STUDIO_GIFTS: /opt/gifts
+      MINIAPP_BOT_TOKEN: ${MINIAPP_BOT_TOKEN:-}
+      MINIAPP_URL: ${MINIAPP_URL:-}
+      MINIAPP_USERS: ${MINIAPP_USERS:-}
+    volumes:
+      - type: bind
+        source: ${STUDIO_GIFT_DIR:-./.studio/gifts}
+        target: /opt/gifts
+        read_only: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=384m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  bot:
+    image: telegramchat-miniapp:local
+    profiles: [bot]
+    depends_on: [miniapp]
+    entrypoint: ["python", "-m", "miniapp.bot"]
+    environment:
+      MINIAPP_BOT_TOKEN: ${MINIAPP_BOT_TOKEN:-}
+      MINIAPP_URL: ${MINIAPP_URL:-}
+      MINIAPP_USERS: ${MINIAPP_USERS:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

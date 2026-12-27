@@ -2,12 +2,22 @@
 
 Локальная программа для выпуска постановочных видео с вымышленным диалогом. Задайте участников, реплики и время в JSON. HTTP API отдаёт видео потоком, а команда `studio render` сохраняет проверенный MP4, контрольные кадры и отчёт. На всех кадрах видна пометка «ПОСТАНОВКА». Программа не входит в аккаунт, не отправляет сообщения и не проводит платежи.
 
+## Telegram Mini App
+
+При наличии [образа рендерера](docs/http-api.md#setup) выполните из корня проекта следующую команду.
+
+```bash
+docker compose up -d --build --wait --wait-timeout 120 api miniapp
+```
+
+Откройте [Chat Studio](http://127.0.0.1:8081/). Измените участников и сообщения, выберите [подарки](docs/gifts.md) и нажмите «Создать видео». Черновик сохраняется на устройстве. Локальный запуск работает без бота. Для запуска внутри Telegram настройте [HTTPS и кнопку меню](docs/miniapp.md). Для отдельного бота предусмотрены команды `/start` и `/app`.
+
 ## HTTP API в Docker
 
 Если образ `telegramchat-api:local` уже собран, запустите в корне проекта следующие команды PowerShell. При первой установке см. [сборку образа](docs/http-api.md#setup).
 
 ```powershell
-docker compose up -d --wait --wait-timeout 105
+docker compose up -d --wait --wait-timeout 105 api
 curl.exe --fail --remove-on-error -H "Content-Type: application/json" --data-binary "@docs/examples/floris.scene.json" http://127.0.0.1:8080/v1/render -o chat.mp4
 ```
 
@@ -58,6 +68,7 @@ curl.exe --fail --remove-on-error -H "Content-Type: application/json" --data-bin
 
 | Задача | Документ |
 |---|---|
+| Редактор для телефона и компьютера, подключение бота | [Telegram Mini App](docs/miniapp.md) |
 | Потоковый MP4, подготовка образа и проверка задержки | [HTTP API](docs/http-api.md) |
 | Установка, профили, диагностика и выполненные испытания | [Реализация и проверка](docs/implementation.md) |
 | Входные поля, команды и протокол | [Контракты](docs/architecture/contracts.md) · [JSON Schema](docs/contracts/scene.v1.schema.json) |

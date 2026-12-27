@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#10141b" />
+    <title>Chat Studio — редактор диалогов</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <!-- telegram-sdk -->
+    <script defer src="/player.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="bar">
+        <div class="brand"><img src="/icon.svg" width="36" height="36" alt="" />Chat Studio</div>
+        <span class="saved" id="saved" role="status">Загрузка…</span>
+        <div class="actions">
+          <button
+            class="ico"
+            id="undo"
+            data-icon="undo"
+            aria-label="Отменить"
+            title="Отменить"
+            disabled
+          ></button>
+          <button
+            class="ico"
+            id="redo"
+            data-icon="redo"
+            aria-label="Повторить"
+            title="Повторить"
+            disabled
+          ></button>
+          <span class="divider"></span>
+          <button class="primary" data-icon="video" id="export" disabled>Создать видео</button>
+        </div>
+      </div>
+    </header>
+    <div id="startup" role="status"><span class="spin"></span> Открываем студию…</div>
+    <main hidden>
+      <div class="tabs">
+        <button id="editTab" aria-pressed="true" data-icon="list">Сценарий</button>
+        <button id="previewTab" aria-pressed="false" data-icon="play">Предпросмотр</button>
+      </div>
+      <section class="editor">
+        <div class="section-title">
+          <h1>Сценарий</h1>
+          <button class="muted" id="options" data-icon="settings">Настройки</button>
+          <button
+            id="more"
+            class="ico"
+            data-icon="more"
+            aria-label="Действия со сценой"
+            title="Действия со сценой"
+          ></button>
+        </div>
+        <div id="people"></div>
+        <div class="panel">
+          <div id="events"></div>
+          <div class="row-actions">
+            <button data-icon="plus" id="addMessage">Сообщение</button>
+            <button data-icon="gift" id="addGift">Подарок</button>
+          </div>
+        </div>
+        <div id="shelf">
+          <div class="section-title">
+            <h2>Подарки</h2>
+            <button class="see-all" id="allGifts"></button>
+          </div>
+          <div class="quick-gifts" id="quick"></div>
+        </div>
+      </section>
+      <section class="preview">
+        <div class="section-title">
+          <h2>Предпросмотр</h2>
+          <span class="dimensions" id="dimensions"></span>
+          <button
+            class="ico"
+            id="zoom"
+            data-icon="expand"
+            aria-label="Развернуть предпросмотр"
+            title="Развернуть предпросмотр"
+          ></button>
+        </div>
+        <div class="screen">
+          <div class="chat-top">
+            <span class="profile" id="profile"></span>
+            <div class="contact"><strong id="contact"></strong><small>Постановка</small></div>
+            <button
+              id="editPeople"
+              class="ico"
+              data-icon="edit"
+              aria-label="Изменить участников"
+              title="Изменить участников"
+            ></button>
+          </div>
+          <div class="chat-area"><div id="messages"></div></div>
+          <div class="player">
+            <button id="play" class="ico" data-icon="play" aria-label="Воспроизвести"></button>
+            <span id="current">00:00</span>
+            <input type="range" min="0" value="0" max="1" id="seek" aria-label="Позиция в видео" />
+            <span id="duration">00:00</span>
+            <button
+              class="ico"
+              id="mobileZoom"
+              data-icon="expand"
+              aria-label="Развернуть предпросмотр"
+            ></button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <dialog id="sheet" aria-labelledby="modalTitle">
+      <div class="dialog-title">
+        <button id="back" class="ico" data-icon="back" aria-label="Назад" hidden></button>
+        <h2 id="modalTitle"></h2>
+        <button id="close" class="ico" data-icon="close" aria-label="Закрыть"></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <input id="import" type="file" accept=".json,application/json" hidden />
+  </body>
+</html>

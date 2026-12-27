@@ -1,5 +1,8 @@
 .toolchain/
 .studio/
+.env
+.env.*
+!.env.example
 .venv/
 .ruff_cache/
 .pytest_cache/

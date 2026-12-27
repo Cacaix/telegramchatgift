@@ -10,7 +10,7 @@
 ```bash
 bash tools/prepare-host.sh --build
 python3 tools/build-api.py
-docker compose up -d --wait --wait-timeout 105
+docker compose up -d --wait --wait-timeout 105 api
 curl --fail http://127.0.0.1:8080/readyz
 ```
 
