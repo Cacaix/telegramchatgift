@@ -309,10 +309,10 @@ index 9c82fde..8d77e62 100644
 +}
 diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt
 new file mode 100644
-index 0000000..afd6761
+index 0000000..38fe0e8
 --- /dev/null
 +++ b/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,269 @@
 +/* Host proof for FlorisBoard v0.5.2 (Apache-2.0); only fictional text, no system IME session. */
 +package dev.patrickgold.florisboard.host
 +
@@ -368,7 +368,7 @@ index 0000000..afd6761
 +@RunWith(RobolectricTestRunner::class)
 +@Config(application = FlorisApplication::class, sdk = [35], qualifiers = "ru-rRU-w360dp-h800dp-night-xhdpi")
 +@GraphicsMode(GraphicsMode.Mode.NATIVE)
-+class HostKeyboardCaptureTest {
++open class HostKeyboardCaptureTest {
 +    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 +
 +    private fun waitFor(description: String, pred: () -> Boolean) {
@@ -419,7 +419,7 @@ index 0000000..afd6761
 +
 +    @Test fun originalFullKeyboardWithMotionEvents() = runCapture(full = true)
 +
-+    private fun runCapture(full: Boolean) {
++    protected fun runCapture(full: Boolean, live: (() -> Unit)? = null) {
 +        val app = RuntimeEnvironment.getApplication() as FlorisApplication
 +        waitFor("preferences") { app.preferenceStoreLoaded.value }
 +        // Explicitly drive original asset indexing in the detached host app.
@@ -454,8 +454,8 @@ index 0000000..afd6761
 +        val prefs by FlorisPreferenceStore
 +        runBlocking {
 +            prefs.keyboard.popupEnabled.set(true)
-+            prefs.glide.enabled.set(false)
-+            prefs.keyboard.longPressDelay.set(5000)
++            if (live == null) prefs.glide.enabled.set(false)
++            if (live == null) prefs.keyboard.longPressDelay.set(5000)
 +            prefs.theme.mode.set(ThemeMode.ALWAYS_NIGHT)
 +            prefs.smartbar.enabled.set(true)
 +        }
@@ -470,7 +470,7 @@ index 0000000..afd6761
 +        val actualEvents = mutableListOf<Pair<String,KeyData>>()
 +        // Detached visual proof: record original dispatcher event data in a neutral sink,
 +        // do not connect to any application or real IME InputConnection.
-+        manager.inputEventDispatcher.keyEventReceiver = object : InputKeyEventReceiver {
++        if (live == null) manager.inputEventDispatcher.keyEventReceiver = object : InputKeyEventReceiver {
 +            override fun onInputKeyDown(data: KeyData) { actualEvents.add("down" to data) }
 +            override fun onInputKeyUp(data: KeyData) { actualEvents.add("up" to data) }
 +            override fun onInputKeyRepeat(data: KeyData) { actualEvents.add("repeat" to data) }
@@ -497,6 +497,10 @@ index 0000000..afd6761
 +            }
 +        }
 +        compose.waitForIdle()
++        if (live != null) {
++            live()
++            return
++        }
 +        val out=File(System.getProperty("user.dir"), if (full) "build/host-capture-full" else "build/host-capture").also { it.mkdirs() }
 +        val tag = if (full) "native-ime" else "native-keys"
 +        val keyboardHeight = capture(out,"idle.png",tag)

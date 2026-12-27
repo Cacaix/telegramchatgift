@@ -1,6 +1,52 @@
 # FlorisBoard v0.5.2 native JVM/Skia host capture
 
-**Verified**: original FlorisBoard full TextInputLayout and Smartbar rendered with
+## Live text input
+
+[LiveTypingTest.kt](live/LiveTypingTest.kt) runs the original FlorisBoard layout,
+Smartbar, popup controller, dispatcher, KeyboardManager, EditorInstance and
+FlorisImeService on Android API 35 under Robolectric. The host connects the service
+to the focused Android EditText using the view's own InputConnection and forwards
+selection updates. This replaces the Android system binding step for this test.
+The host never assigns the requested string to the field. For each character it
+checks the actual field contents and selection after a simulated touch. This is a
+standalone input test. Telegram's composer and the production API are separate.
+
+Use the pinned checkouts, patches, SDK, JDK and environment described under
+[Reproduction](#reproduction). Run from the patched FlorisBoard checkout. Keep
+the scripts, [Gradle init script](live.gradle) and `live/` together.
+
+```bash
+driver=/path/to/TelegramChat/florisboard-native-jvm
+printf %s 'Привет, Telegram! 2026 год.' | bash "$driver/run-live.sh" /tmp/floris-normal
+printf %s 'Ёж съел ёлку. Hello, Мир! 42?' | bash "$driver/run-live.sh" --compact /tmp/floris-small
+```
+
+Supply a new or empty output directory. The Linux runner accepts 1–4096 UTF-16
+units from stdin, including any trailing newline. It saves the local message,
+press and release frames, cursor positions, popup counts and memory samples.
+Use fictional messages. Each run produces fresh images. The first run builds
+the test classpath with Gradle, then a separate JVM runs the input test.
+Rebuild with `bash "$driver/run-host-test.sh" --live-classpath` after changing
+dependencies. The original snapshots below still use the neutral receiver.
+
+The test taps visible Russian and English letters, Shift, language and symbol
+switches, spaces, digits and punctuation. It holds Е/е and Ь/ь and selects
+Ё/ё and Ъ/ъ in the native popup. Emoji and arbitrary Unicode input are outside
+the current layouts. A missing key or text mismatch stops the process with a
+nonzero exit code. Only a successful run writes `trace.json`.
+
+The trace reports Linux process RSS, peak RSS, anonymous RSS, used Java heap
+in KiB and monotonic host time in milliseconds. The first sample already
+includes the JVM, Robolectric, Android activity and FlorisApplication. Sampling
+continues after layout, editor attachment, the first character and the last
+character. The typing interval includes PNG compression and disk writes.
+`--compact` selects Serial GC, a 24–128 MiB heap, two logical CPUs for JVM
+ergonomics and tier 1 compilation. All IME features follow the same code path.
+The heap limit alone does not bound process RSS.
+
+## Original fixed-phrase capture
+
+The original FlorisBoard full TextInputLayout and Smartbar are rendered with
 Robolectric's Android Native Graphics in an isolated Linux JVM. No Android emulator,
 Android account, live InputMethodService, real message transaction or external input.
 This is the actual original keyboard composable, geometry, Snygg dark theme and

@@ -19,6 +19,13 @@ for n in ('http','https'):
             print('-D'+n+'.proxyPort='+str(u.port or (443 if u.scheme=='https' else 80)))
 PY
 )
+target=(:app:testDebugUnitTest --tests "${FLORIS_TEST_FILTER:-dev.patrickgold.florisboard.host.HostKeyboardCaptureTest}")
+if [[ "${1:-}" == --live-classpath ]]; then
+  shift
+  here="$(cd "$(dirname "$0")" && pwd)"
+  export FLORIS_LIVE_SOURCES="$here/live"
+  target=(-I "$here/live.gradle" :app:liveTypingClasspath)
+fi
 exec "${FLORIS_GRADLE:-./gradlew}" --no-daemon --console=plain --max-workers=3 \
   -Dorg.gradle.jvmargs="-Xmx1500m -XX:MaxMetaspaceSize=640m" "${proxy[@]}" \
-  :app:testDebugUnitTest --tests "${FLORIS_TEST_FILTER:-dev.patrickgold.florisboard.host.HostKeyboardCaptureTest}" "$@"
+  "${target[@]}" "$@"

@@ -1,0 +1,15 @@
+// Only the detached host build sees the driver. Keep it out of the IME APK.
+gradle.beforeProject { p ->
+    if (p.path != ':app') return
+    p.pluginManager.withPlugin('com.android.application') {
+        p.android.sourceSets.test.java.srcDir(System.getenv('FLORIS_LIVE_SOURCES'))
+        p.tasks.register('liveTypingClasspath') {
+            def tests = p.tasks.named('testDebugUnitTest')
+            dependsOn { tests.get().taskDependencies.getDependencies(tests.get()) }
+            doLast {
+                def target = p.layout.buildDirectory.file('live-typing.classpath').get().asFile
+                target.text = tests.get().classpath.asPath
+            }
+        }
+    }
+}
