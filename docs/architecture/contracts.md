@@ -2,6 +2,10 @@
 
 [Обзор](../architecture.md) · [Модель](domain.md) · [Выполнение](runtime.md) · [Проверки](../acceptance.md)
 
+## HTTP
+
+`POST /v1/render` принимает тот же `scene.v1` и возвращает поток `video/mp4`. `GET /v1/scene.schema.json` отдаёт схему, которой проверяется запрос. [Готовность, ошибки и правила завершения](../http-api.md#contract).
+
 ## Интерфейс оператора
 
 Команды реализованы в [CLI](../../studio/cli.py). Примеры даны для подготовленного Linux. В PowerShell используйте `.\studio.ps1` вместо `studio`. См. [подготовку среды](../implementation.md#setup).

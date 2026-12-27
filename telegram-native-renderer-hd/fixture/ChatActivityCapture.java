@@ -30,7 +30,9 @@ import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.recyclerview.ChatListItemAnimator;
 
+import java.io.BufferedReader;
 import java.io.FileOutputStream;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -67,7 +69,38 @@ final class ChatActivityCapture {
     private int nextRow, nextDraft;
     private long clock;
 
+    // The coordinator owns this private directory and is the only writer on stdin.
+    // Keep the Android runtime and theme alive. Each request gets a new fragment,
+    // a verified plan and an empty adapter, including after a change of participant.
+    static void serve(Activity ctx) throws Exception {
+        Path base = Path.of(System.getProperty("renderer.output")).toRealPath();
+        byte[] reference = Files.readAllBytes(base.resolve("label.gray"));
+        if (reference.length != 188 * 32)
+            throw new IllegalStateException("Invalid label reference");
+        var commands =
+                new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
+        for (String line; (line = commands.readLine()) != null; ) {
+            if (!line.matches("[0-9a-f]{32} [0-9a-f]{64}"))
+                throw new IllegalArgumentException("Invalid capture command");
+            long start = System.nanoTime();
+            Path work = base.resolve(line.substring(0, 32));
+            System.setProperty("renderer.output", work.toString());
+            System.setProperty("studio.input", work.resolve("input").toString());
+            System.setProperty("studio.planDigest", line.substring(33));
+            StudioPlan plan = StudioPlan.load();
+            NativeRenderTest.seedUser(plan.selfName, NativeRenderTest.SELF, true);
+            NativeRenderTest.seedUser(plan.otherName, NativeRenderTest.OTHER, false);
+            render(ctx, plan, start, reference);
+            Files.createFile(work.resolve("done"));
+        }
+    }
+
     static void render(Activity ctx, StudioPlan plan, long start) throws Exception {
+        render(ctx, plan, start, null);
+    }
+
+    private static void render(Activity ctx, StudioPlan plan, long start, byte[] reference)
+            throws Exception {
         // Vsync must only advance with the virtual media clock. Telegram also has
         // a recurring choreographer callback when the dialog is idle.
         ShadowChoreographer.setPaused(true);
@@ -76,7 +109,7 @@ final class ChatActivityCapture {
         AndroidUtilities.navigationBarHeight = SYSTEM_BAR;
         ChatActivityCapture session = new ChatActivityCapture(ctx, plan);
         try {
-            session.run(start);
+            session.run(start, reference);
         } finally {
             session.nav.removeFragmentFromStack(session.chat, true);
             for (var gift : plan.gifts.values()) gift.close();
@@ -305,13 +338,37 @@ final class ChatActivityCapture {
         }
     }
 
-    private void run(long start) throws Exception {
+    // A streaming client receives frames before whole-file verification.
+    // Check the same letter bands as the decoder before releasing any raw frame.
+    private void requireLabel(byte[] reference, int[] rgb) {
+        pixels.getPixels(rgb, 0, 188, 216, 108, 188, 32);
+        for (int band = 0; band <= 172; band += 12) {
+            int error = 0;
+            for (int y = 0; y < 32; y++) {
+                for (int x = band; x < band + 16; x++) {
+                    int i = y * 188 + x, p = rgb[i];
+                    int gray =
+                            (77 * ((p >> 16) & 255) + 150 * ((p >> 8) & 255) + 29 * (p & 255)) >> 8;
+                    error += Math.abs(gray - (reference[i] & 255));
+                }
+            }
+            if (error > 14 * 16 * 32)
+                throw new IllegalStateException("Missing visible staging label");
+        }
+    }
+
+    private void run(long start, byte[] reference) throws Exception {
         int fd = Integer.getInteger("studio.videoFd", -1);
-        if (fd < 3) throw new IllegalArgumentException("Invalid rawvideo descriptor");
+        if (reference == null && fd < 3)
+            throw new IllegalArgumentException("Invalid rawvideo descriptor");
+        var destination =
+                reference == null ? Path.of("/proc/self/fd/" + fd) : output.resolve("frames");
+        int[] rgb = reference == null ? null : new int[reference.length];
         long ready = System.nanoTime();
-        try (var stream = new FileOutputStream("/proc/self/fd/" + fd)) {
+        try (var stream = new FileOutputStream(destination.toFile())) {
             for (int n = 0; n < plan.frameCount; n++) {
                 frame(n);
+                if (reference != null) requireLabel(reference, rgb);
                 raw.clear();
                 pixels.copyPixelsToBuffer(raw);
                 stream.write(raw.array());

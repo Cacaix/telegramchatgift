@@ -172,8 +172,17 @@ class NativeHost:
             )
         return cp
 
-    def _java_args(self, job: Path, sha: str, write_fd: int) -> list:
+    def _java_args(self, job: Path, sha: str | None = None, write_fd: int | None = None) -> list:
         cp = self._classpath()
+        destination = (
+            ["-Dstudio.worker=true"]
+            if sha is None
+            else [
+                f"-Dstudio.input={job / 'input'}",
+                f"-Dstudio.planDigest={sha}",
+                f"-Dstudio.videoFd={write_fd}",
+            ]
+        )
         return [
             self.guard,
             self.java,
@@ -192,16 +201,33 @@ class NativeHost:
             "-Drenderer.typography=android-high-contrast-outline",
             f"-Drenderer.projectRoot={self.root}",
             f"-Drenderer.output={job}",
-            f"-Dstudio.input={job / 'input'}",
-            f"-Dstudio.planDigest={sha}",
-            f"-Dstudio.videoFd={write_fd}",
+            *destination,
             "-cp",
             f"{self.tc / 'studio-classes'}:{cp}",
             "org.junit.runner.JUnitCore",
             "org.telegram.renderer.NativeRenderTest",
         ]
 
-    def _encoder_args(self, video: Path, fps: int):
+    def _encoder_args(self, video: Path | None, fps: int, *, fifo: Path | None = None):
+        output = (
+            [
+                "-tune",
+                "zerolatency",
+                "-g",
+                str(fps),
+                "-movflags",
+                "+empty_moov+default_base_moof",
+                "-frag_duration",
+                "100000",
+                "-flush_packets",
+                "1",
+                "-f",
+                "mp4",
+                "pipe:1",
+            ]
+            if fifo is not None
+            else ["-movflags", "+faststart", video]
+        )
         return [
             self.guard,
             self.ffmpeg,
@@ -220,7 +246,7 @@ class NativeHost:
             "-framerate",
             str(fps),
             "-i",
-            "pipe:0",
+            fifo if fifo is not None else "pipe:0",
             "-an",
             "-c:v",
             "libx264",
@@ -232,9 +258,7 @@ class NativeHost:
             "2",
             "-pix_fmt",
             "yuv420p",
-            "-movflags",
-            "+faststart",
-            video,
+            *output,
         ]
 
     def render(self, plan: Snapshot, work: Path, lease: int) -> dict:

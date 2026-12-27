@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from unittest.mock import Mock, patch
+
+from studio.adapters.live import fragments
+from studio.errors import Problem
+from studio.http import MAX_BODY, Handler, Service, scene, warmup
+from studio.wire import canonical
+
+from .test_staging import example
+
+
+def box(kind, payload=b""):
+    return (len(payload) + 8).to_bytes(4, "big") + kind + payload
+
+
+INIT = box(b"ftyp") + box(b"moov")
+CHUNK = box(b"moof") + box(b"mdat", b"video")
+INDEX = box(b"mfra")
+
+
+class FragmentTest(unittest.TestCase):
+    def test_fragment_boundaries_are_independent_of_pipe_reads(self):
+        movie = INIT + CHUNK * 2 + INDEX
+        for width in range(1, len(movie) + 1):
+            blocks = (movie[i : i + width] for i in range(0, len(movie), width))
+            self.assertEqual(list(fragments(blocks)), [INIT + CHUNK, CHUNK, INDEX])
+
+    def test_first_yield_requires_a_complete_media_payload(self):
+        seen = []
+
+        def source():
+            for block in (INIT, CHUNK[:-1], CHUNK[-1:], INDEX):
+                seen.append(block)
+                yield block
+
+        stream = fragments(source())
+        self.assertEqual(next(stream), INIT + CHUNK)
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(list(stream), [INDEX])
+
+    def test_invalid_or_truncated_media_is_rejected(self):
+        for bad in (
+            b"",
+            INIT,
+            CHUNK,
+            INIT + CHUNK[:-1],
+            INIT + CHUNK + b"x",
+            INIT + box(b"moof") + box(b"mdat"),
+            INIT + b"\xff\xff\xff\xffmoof",
+            INIT + CHUNK + INDEX + CHUNK,
+        ):
+            with self.subTest(stream=bad), self.assertRaises(Problem):
+                list(fragments([bad]))
+
+
+class HTTPLimitsTest(unittest.TestCase):
+    def test_existing_scenes_and_warmup(self):
+        for doc in (example(), example("floris"), example("static"), warmup()):
+            self.assertEqual(scene(canonical(doc)), doc)
+
+    def test_resource_limits_apply_only_to_http(self):
+        doc = example()
+        doc["output"]["durationMs"] = 120001
+        with self.assertRaises(Problem) as e:
+            scene(canonical(doc))
+        self.assertEqual(e.exception.code, "SCENE_LIMIT")
+        doc = example()
+        doc["events"][0]["text"] = "x" * 4097
+        with self.assertRaises(Problem):
+            scene(canonical(doc))
+        doc = example()
+        doc["events"] *= 101
+        with self.assertRaises(Problem):
+            scene(canonical(doc))
+
+
+class WireTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.thread.join()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.service = self.server.service = Service(None, None)
+
+    def send(self, path="/v1/render", body=None, headers=None):
+        link = http.client.HTTPConnection(*self.server.server_address, timeout=4)
+        self.addCleanup(link.close)
+        link.request(
+            "GET" if body is None else "POST",
+            path,
+            body=body,
+            headers=headers or {"Content-Type": "application/json"},
+        )
+        response = link.getresponse()
+        self.addCleanup(response.close)
+        return response
+
+    def test_readiness_and_schema(self):
+        self.assertEqual(self.send("/healthz").status, 200)
+        self.assertEqual(self.send("/readyz").status, 503)
+        self.assertEqual(
+            json.loads(self.send("/v1/scene.schema.json").read())["$id"], "urn:telegramchat:scene:v1"
+        )
+        self.assertEqual(self.send("/missing").status, 404)
+        self.service.ready.set()
+        self.assertEqual(json.loads(self.send("/readyz").read()), {"ready": True, "busy": False})
+
+    def test_busy_and_cold_requests_do_not_queue(self):
+        raw = canonical(example())
+        self.assertEqual(self.send(body=raw).status, 503)
+        self.service.ready.set()
+        with self.service.slot:
+            response = self.send(body=raw)
+            self.assertEqual(response.status, 429)
+            self.assertEqual(response.getheader("Retry-After"), "1")
+            self.assertEqual(json.loads(response.read())["code"], "WORKER_BUSY")
+
+    def test_request_framing_and_bad_json(self):
+        self.service.ready.set()
+        self.service.capture = Mock()
+        self.service.capture.jvm.poll.return_value = None
+        self.assertEqual(self.send(body=b"x", headers={"Content-Type": "text/plain"}).status, 415)
+        for header, code in [
+            ({"Content-Length": str(MAX_BODY + 1)}, 413),
+            ({"Transfer-Encoding": "chunked"}, 411),
+        ]:
+            response = self.send(body=b"", headers={"Content-Type": "application/json", **header})
+            self.assertEqual(response.status, code)
+        self.assertEqual(self.send(body=b'{"schema":"scene.v1","schema":"scene.v1"}').status, 400)
+        self.service.capture.render.assert_not_called()
+        self.assertFalse(self.service.slot.locked())
+
+    def test_stream_and_failure_after_headers(self):
+        def render(raw, emit):
+            emit(INIT + CHUNK)
+            if raw == b"fail":
+                raise Problem("VIDEO_INVALID", "Ошибка.", stage="verify")
+            emit(CHUNK)
+            return {"video": {"frames": 2}}
+
+        with patch.object(self.service, "render", side_effect=render):
+            result = self.send(body=b"ok")
+            self.assertEqual(result.status, 200)
+            self.assertTrue(result.chunked)
+            self.assertEqual(result.getheader("Content-Type"), "video/mp4")
+            self.assertEqual(result.read(), INIT + CHUNK * 2)
+            failure = self.send(body=b"fail")
+            with self.assertRaises(http.client.IncompleteRead):
+                failure.read()

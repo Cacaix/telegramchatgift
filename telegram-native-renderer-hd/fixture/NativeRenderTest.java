@@ -240,7 +240,7 @@ public class NativeRenderTest {
             }
         }
         assertTrue("Telegram strings weren't loaded", translations.size() > 2000);
-        if (System.getProperty("studio.input") != null) {
+        if (Boolean.getBoolean("studio.worker") || System.getProperty("studio.input") != null) {
             translations.put("Gift2UniqueTitle", "Отправитель · %s");
             translations.put("Gift2ActionTitle", "Отправитель ·");
             translations.put("Gift2ActionTitleTo", "Получатель ·");
@@ -367,7 +367,7 @@ public class NativeRenderTest {
         new Scene("10-comet", "Таир", "Ещё один на прощание", "Покажи самый яркий", "Спасибо за эту комету!", "Лиловая комета", 0x7645A7, 0xFFD8FB, true),
     };
 
-    private static void seedUser(String name, long id, boolean self) {
+    static void seedUser(String name, long id, boolean self) {
         TLRPC.TL_user user = new TLRPC.TL_user();
         user.id = id;
         user.first_name = name;
@@ -852,6 +852,19 @@ public class NativeRenderTest {
         assertTrue("Native pattern raster is empty",maskNonzero>100);
         assertTrue("Dark chat palette wasn't activated",
                 AndroidUtilities.computePerceivedBrightness(Theme.getColor(Theme.key_chat_inBubble))<.5f);
+        if (Boolean.getBoolean("studio.worker")) {
+            assertTrue("A worker requires the recording profile", trueDensity && Boolean.getBoolean("renderer.recording"));
+            org.telegram.messenger.LocaleController.is24HourFormat = true;
+            org.telegram.messenger.LocaleController.getInstance().recreateFormatters();
+            var worker = Robolectric.buildActivity(Activity.class).create().start().resume().visible();
+            try {
+                typography.applyTo(worker.get());
+                ChatActivityCapture.serve(worker.get());
+            } finally {
+                worker.pause().stop().destroy();
+            }
+            return;
+        }
         StudioPlan plan = StudioPlan.load();
         var controller = Robolectric.buildActivity(Activity.class).create();
         if (plan != null) controller.start().resume().visible();

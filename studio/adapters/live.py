@@ -1,0 +1,151 @@
+"""Single warm Android runtime. Each capture has its own files and bounded FIFO."""
+
+from __future__ import annotations
+
+import json
+import os
+import selectors
+import shutil
+import subprocess as sp
+import tempfile
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from studio.adapters.files import lock_file
+from studio.adapters.native import NativeHost, _stop, process
+from studio.adapters.verify import OutputVerifier, reference_label
+from studio.errors import Problem
+
+MAX_FRAGMENT = 16 * 1024 * 1024
+
+
+def fragments(blocks):
+    """Emit the initialization segment together with the first complete moof/mdat.
+
+    FFmpeg writes bounded, 32-bit boxes for this profile. A pipe read may split
+    either a box or its header. A trailing mfra is only an index, not a frame.
+    """
+    buf = bytearray()
+    cursor = 0
+    before = [b"ftyp", b"moov"]
+    types = iter(before)
+    expected = next(types)
+    sent = False
+    for block in blocks:
+        buf.extend(block)
+        while len(buf) - cursor >= 8:
+            size = int.from_bytes(buf[cursor : cursor + 4], "big")
+            kind = bytes(buf[cursor + 4 : cursor + 8])
+            if size < 8 or cursor + size > MAX_FRAGMENT:
+                raise Problem("VIDEO_INVALID", "Недопустимый размер блока MP4.", stage="encode")
+            if len(buf) < cursor + size:
+                break
+            cursor += size
+            if kind == b"mfra" and sent and expected == b"moof":
+                expected = None
+            elif kind != expected:
+                raise Problem("VIDEO_INVALID", "Нарушена структура фрагмента MP4.", stage="encode")
+            elif kind == b"mdat":
+                if size == 8:
+                    raise Problem("VIDEO_INVALID", "Пустой видеофрагмент.", stage="encode")
+                yield bytes(buf[:cursor])
+                del buf[:cursor]
+                cursor = 0
+                expected = b"moof"
+                sent = True
+            elif kind == b"moof":
+                expected = b"mdat"
+            else:
+                expected = next(types, b"moof")
+    if not sent or len(buf) != cursor or expected not in (b"moof", None):
+        raise Problem("VIDEO_INVALID", "Неполный поток MP4.", stage="encode")
+    if buf:
+        yield bytes(buf)
+
+
+@contextmanager
+def runtime(host: NativeHost, media):
+    with tempfile.TemporaryDirectory(prefix="telegramchat-jvm-") as directory:
+        root = Path(directory).resolve()
+        temp = root / "tmp"
+        temp.mkdir()
+        (root / "label.gray").write_bytes(reference_label().tobytes())
+        with process(
+            host._java_args(root), stage="render", cwd=host.project, tmp=temp, stdin=sp.PIPE
+        ) as jvm:
+            try:
+                yield Capture(host, media, root, jvm)
+            finally:
+                jvm.stdin.close()
+
+
+class Capture:
+    def __init__(self, host, media, root, jvm):
+        self.host, self.media, self.root, self.jvm = host, media, root, jvm
+
+    def _check(self, work, deadline):
+        if (work / "layout-error.txt").is_file():
+            raise Problem(
+                "LAYOUT_OVERFLOW",
+                "Строка не помещается в область чата.",
+                event=(work / "layout-error.txt").read_text(),
+                stage="render",
+            )
+        if self.jvm.poll() is not None:
+            raise Problem("RENDER_FAILED", "Исполнитель остановлен.", stage="render")
+        if time.monotonic() >= deadline:
+            raise Problem("STAGE_TIMEOUT", "Истекло время отрисовки.", stage="render")
+
+    def _read(self, encoder, work, deadline):
+        with selectors.DefaultSelector() as selector:
+            selector.register(encoder.stdout, selectors.EVENT_READ)
+            while True:
+                self._check(work, deadline)
+                if selector.select(0.1):
+                    data = os.read(encoder.stdout.fileno(), 65536)
+                    if not data:
+                        break
+                    yield data
+        while encoder.poll() is None or not (work / "done").exists():
+            self._check(work, deadline)
+            if encoder.returncode not in (None, 0):
+                break
+            time.sleep(0.01)
+        self._check(work, deadline)
+        if encoder.returncode:
+            raise Problem("ENCODE_FAILED", "Сбой кодирования MP4.", stage="encode")
+
+    def render(self, plan, emit):
+        """A failed or interrupted job never leaves a writer attached to the next job."""
+        work = self.root / uuid.uuid4().hex
+        work.mkdir()
+        try:
+            document = plan.read()
+            inputs = work / "input"
+            inputs.mkdir()
+            (inputs / "plan.json").write_bytes(plan.data)
+            self.media.stage(document, inputs / "assets")
+            os.mkfifo(work / "frames", mode=0o600)
+            command = self.host._encoder_args(None, document["output"]["fps"], fifo=work / "frames")
+            deadline = time.monotonic() + self.host.timeout
+            try:
+                with process(command, stage="encode", cwd=work, tmp=work, stdout=sp.PIPE) as encoder:
+                    self.jvm.stdin.write(f"{work.name} {plan.sha}\n".encode("ascii"))
+                    self.jvm.stdin.flush()
+                    with (work / "video.mp4").open("xb") as video:
+                        for fragment in fragments(self._read(encoder, work, deadline)):
+                            video.write(fragment)
+                            emit(fragment)
+                stats = json.loads((work / "observations.json").read_bytes())
+                with lock_file(work / "lease") as lease:
+                    checks = OutputVerifier(self.host).verify(work, plan, stats, lease, contact=False)
+                return checks
+            except BaseException:
+                # The renderer may be blocked opening or writing the per-request FIFO.
+                # Killing it also prevents a partially applied dialog from leaking.
+                _stop(self.jvm)
+                raise
+        finally:
+            shutil.rmtree(work)

@@ -9,14 +9,18 @@ from studio.wire import parse, pointer
 
 
 @lru_cache(maxsize=1)
-def _validator():
+def scene_schema():
     base = Path(__file__).resolve().parents[1]
     path = base / "schema" / "scene.v1.schema.json"
     if not path.is_file():
         path = base.parent / "docs" / "contracts" / path.name
-    schema = json.loads(path.read_bytes())
+    return json.loads(path.read_bytes())
+
+
+@lru_cache(maxsize=1)
+def _validator():
     # The model accepts integers only, including their lexical representation.
-    return Draft202012Validator(schema)
+    return Draft202012Validator(scene_schema())
 
 
 def _require_integers(value, path=()):
