@@ -3,6 +3,8 @@
 const $ = (selector) => document.querySelector(selector);
 const tg = window.Telegram?.WebApp;
 const glyphs = {
+  camera: "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  plane: "M21 3 2 11l7 3 3 7 9-18z M9 14 21 3",
   undo: "M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-2",
   redo: "m15 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12h2",
   video: "M5 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm12 5 5-3v10l-5-3",
@@ -87,12 +89,16 @@ const titles = {
   trophy: "Кубок",
 };
 const giftName = (g) =>
-  g?.kind === "regular" ? titles[g.asset.split("@")[0]] || g.title : g?.title || "Подарок";
-const giftInfo = (g) => (g.kind === "regular" ? g.stars + " Stars" : g.model);
+  g?.kind === "regular"
+    ? titles[g.asset.split("@")[0]] || titles[g.title.toLowerCase().replaceAll(" ", "-")] || g.title
+    : g?.title || "Подарок";
+const giftInfo = (g) =>
+  !g ? "Выберите подарок заново" : g.kind === "regular" ? g.stars + " Stars" : g.model;
 const sheet = $("#sheet"),
   content = $("#content"),
   main = $("main");
 const auth = tg?.initData ? { Authorization: "tma " + tg.initData } : {};
+let telegramGifts = false;
 let draft,
   storeKey,
   gifts = new Map(),
@@ -109,6 +115,12 @@ let clock = 0,
 const sources = new Map(),
   instances = new Map();
 const errorText = {
+  GIFT_REFERENCE: "Проверьте ссылку t.me/nft/… или укажите числовой ID подарка.",
+  GIFT_NOT_FOUND: "Telegram не нашёл этот подарок. Проверьте ссылку или номер.",
+  GIFT_UNSUPPORTED: "Формат этого подарка пока не поддерживается.",
+  GIFT_BUSY: "Telegram занят. Подождите пару секунд и повторите запрос.",
+  GIFT_LIMIT: "В одной сцене можно использовать до восьми разных подарков из Telegram.",
+  TELEGRAM_UNAVAILABLE: "Нет ответа от Telegram. Повторите попытку позже.",
   OPEN_IN_TELEGRAM: "Откройте студию заново через меню бота в Telegram.",
   ACCESS_DENIED: "Этот аккаунт не имеет доступа к студии.",
   WORKER_BUSY: "Сейчас создаётся другое видео. Повторите через несколько секунд.",
@@ -193,7 +205,7 @@ function example() {
     chatDate: "2026-02-14",
     selfId: "me",
     participants: [
-      { id: "peer", name: "Мира" },
+      { id: "peer", name: "Мира", status: "online" },
       { id: "me", name: "Саша" },
     ],
     keyboard: { mode: "off" },
@@ -243,6 +255,94 @@ function people() {
     (a, b) => Number(a.id === draft.selfId) - Number(b.id === draft.selfId),
   );
 }
+const statuses = new Map([
+  ["", "Постановка"],
+  ["online", "в сети"],
+  ["demo", "демонстрация"],
+  ["recently", "был недавно"],
+  ["long_ago", "был давно"],
+  ["very_long_ago", "был очень давно"],
+]);
+function portrait(person, node = el("span", "avatar")) {
+  if (person.avatar) {
+    const photo = el("img");
+    photo.alt = "";
+    photo.src = person.avatar;
+    node.replaceChildren(photo);
+  } else node.replaceChildren(Array.from(person.name.trim())[0] || "?");
+  return node;
+}
+async function squarePhoto(file) {
+  if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 12 * 1024 * 1024)
+    throw new Error("Выберите JPEG, PNG или WebP до 12 МБ.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w = img.naturalWidth,
+      h = img.naturalHeight,
+      size = Math.min(w, h);
+    const canvas = el("canvas");
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#1c2936";
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, (w - size) / 2, (h - size) / 2, size, size, 0, 0, 256, 256);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  } catch {
+    throw new Error("Не удалось открыть фото. Выберите другое изображение.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function profileEditor(person, name, me, submit) {
+  const role = me ? "Вы" : "Собеседник";
+  const file = input("file", "", { accept: "image/jpeg,image/png,image/webp", hidden: true });
+  const photo = portrait(person);
+  const pick = button("Фото · " + role, "pick-photo", () => file.click(), null, true);
+  pick.append(photo, el("span", "camera", icon("camera", 15)));
+  const remove = button("Удалить", "remove-photo", () => {
+    delete person.avatar;
+    refresh();
+  });
+  remove.setAttribute("aria-label", "Удалить фото · " + role);
+  const refresh = () => {
+    portrait({ ...person, name: name.value }, photo);
+    remove.hidden = !person.avatar;
+  };
+  name.oninput = refresh;
+  refresh();
+  file.onchange = async () => {
+    if (!file.files.length) return;
+    pick.disabled = submit.disabled = true;
+    try {
+      person.avatar = await squarePhoto(file.files[0]);
+      refresh();
+    } catch (err) {
+      if (pick.isConnected) showError(err);
+    } finally {
+      file.value = "";
+      pick.disabled = false;
+      submit.disabled = !!content.querySelector(".pick-photo:disabled");
+    }
+  };
+  const status = el("select");
+  status.setAttribute("aria-label", "Статус · " + role);
+  for (const [id, label] of statuses) status.append(new Option(label, id));
+  status.value = person.status || "";
+  status.onchange = () => {
+    if (status.value) person.status = status.value;
+    else delete person.status;
+  };
+  return el(
+    "div",
+    me ? "person-editor me" : "person-editor",
+    el("div", "photo-control", file, pick, remove),
+    el("div", "person-fields", field(role, name), status),
+  );
+}
 function validate(s) {
   if (
     s?.schema !== "scene.v1" ||
@@ -265,6 +365,21 @@ function validate(s) {
     )
   )
     throw new Error("Проверьте имена и идентификаторы участников.");
+  for (const p of s.participants) {
+    if ("status" in p && (!p.status || !statuses.has(p.status)))
+      throw new Error("Выберите статус из списка.");
+    if (
+      "avatar" in p &&
+      (typeof p.avatar !== "string" ||
+        p.avatar.length > 174787 ||
+        !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(p.avatar))
+    )
+      throw new Error("Выберите фото заново.");
+  }
+  if (
+    new Set(s.events.map((e) => e.asset).filter((a) => typeof a === "string" && a.startsWith("tg-"))).size > 8
+  )
+    throw new Error(errorText.GIFT_LIMIT);
   if (!s.chatDate) s.chatDate = "2025-12-25";
   if (
     !/^\d{4}-\d\d-\d\d$/.test(s.chatDate) ||
@@ -289,7 +404,8 @@ function validate(s) {
       throw new Error("Между событиями нужно оставить хотя бы 0,25 секунды.");
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(row.chatTime) || row.chatTime < time)
       throw new Error("Время в чате должно идти по порядку.");
-    if (row.kind === "gift" && !gifts.has(row.asset)) throw new Error(errorText.ASSET_MISSING);
+    if (row.kind === "gift" && !gifts.has(row.asset) && !/^tg-[0-9a-f]{40}@1$/.test(row.asset))
+      throw new Error(errorText.ASSET_MISSING);
     const text = row.kind === "gift" ? row.caption : row.text;
     if (
       (row.kind === "message" || text !== undefined) &&
@@ -388,7 +504,7 @@ function draw() {
       const me = p.id === draft.selfId;
       const b = button("", "actor" + (me ? " me" : ""), () => settings(p.id));
       b.append(
-        el("span", "avatar", Array.from(p.name)[0]),
+        portrait(p),
         el("span", "actor-name", el("small", "", me ? "Вы" : "Собеседник"), el("strong", "", p.name)),
         icon("edit", 16),
       );
@@ -422,7 +538,10 @@ function draw() {
       return line;
     }),
   );
-  $("#profile").textContent = Array.from(peer.name)[0];
+  portrait(peer, $("#profile"));
+  $("#presence").textContent = statuses.get(peer.status || "");
+  $("#presence").classList.toggle("online", peer.status === "online");
+  $("#stageMark").hidden = !peer.status;
   $("#contact").textContent = peer.name;
   $("#dimensions").textContent = "720 × 1600  ·  " + draft.output.fps + " fps";
   $("#duration").textContent = stamp(draft.output.durationMs);
@@ -477,6 +596,10 @@ function chatItem(e, i) {
   }
   const g = gifts.get(e.asset);
   const b = button("", "gift-chat", () => editEvent(i));
+  if (!g) {
+    b.append(el("span", "service", "Загрузите подарок заново"));
+    return b;
+  }
   const card = el(
     "div",
     "gift-card",
@@ -635,7 +758,18 @@ function settings(focus) {
     max: 120,
     required: true,
   });
+  const perspective = el("select");
+  function viewpoints() {
+    const selected = perspective.value || next.selfId;
+    perspective.replaceChildren(
+      ...people().map((p, i) => new Option(names[i].value.trim() || "Участник " + (i + 1), p.id)),
+    );
+    perspective.value = selected;
+  }
+  names.forEach((name) => name.addEventListener("input", viewpoints));
+  viewpoints();
   const { form, actions } = submitForm("Сохранить", () => {
+    next.selfId = perspective.value;
     people().forEach((p, i) => (next.participants.find((a) => a.id === p.id).name = names[i].value.trim()));
     next.chatDate = date.value;
     next.output.fps = Number(fps.value);
@@ -643,10 +777,22 @@ function settings(focus) {
     commit(next);
   });
   form.append(
-    el("div", "inline", field("Собеседник", names[0]), field("Вы", names[1])),
+    ...people().map((p, i) =>
+      profileEditor(
+        next.participants.find((a) => a.id === p.id),
+        names[i],
+        p.id === next.selfId,
+        actions.querySelector("button"),
+      ),
+    ),
+    field("Чей экран показывать", perspective),
     field("Дата в чате", date),
     el("div", "inline", field("Длительность, с", length), field("Частота кадров", fps)),
-    el("p", "hint", "Вертикальное видео MP4, 720 × 1600. В шапке чата останется пометка «ПОСТАНОВКА»."),
+    el(
+      "p",
+      "hint",
+      "Вертикальное видео MP4, 720 × 1600. В шапке видны фото и статус собеседника. Пометка «ПОСТАНОВКА» сохраняется.",
+    ),
     actions,
   );
   content.append(form);
@@ -683,7 +829,7 @@ function editEvent(index, ref, existing) {
       for (const child of choices.children) child.setAttribute("aria-pressed", child === b);
     });
     b.setAttribute("aria-pressed", row.senderId === p.id);
-    b.append(el("span", "avatar", Array.from(p.name)[0]), el("span", "truncate", p.name));
+    b.append(portrait(p), el("span", "truncate", p.name));
     choices.append(b);
   }
   const read = () => {
@@ -762,11 +908,114 @@ function editEvent(index, ref, existing) {
   content.append(form);
   if (!gift) text.focus();
 }
+function telegramPicker(select, cancel) {
+  modal("Подарки Telegram", cancel);
+  const ref = input("text", "", {
+    placeholder: "t.me/nft/DiamondRing-2",
+    maxLength: 160,
+    required: true,
+    autocapitalize: "off",
+    spellcheck: false,
+    autocomplete: "off",
+  });
+  const submit = el("button", "primary", "Загрузить");
+  const hint = el(
+    "p",
+    "hint",
+    "Можно вставить ссылку t.me/nft/…, название с номером или ID обычного подарка.",
+  );
+  const form = el("form", "form", field("Ссылка на NFT или ID подарка", ref), submit, hint);
+  const notice = el("p", "hint", "Запрашиваем каталог Telegram…");
+  notice.setAttribute("role", "status");
+  const list = el("div", "telegram-list");
+  let pending = false;
+  async function load(value) {
+    if (pending) return;
+    pending = true;
+    content.querySelector(".error")?.remove();
+    submit.disabled = ref.disabled = true;
+    list.inert = true;
+    submit.replaceChildren(el("span", "spin"), "Проверяем в Telegram…");
+    try {
+      const result = await request("./app/telegram-gifts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference: value.trim() }),
+      });
+      const entry = await result.json();
+      gifts.set(entry.asset, entry);
+      shelf();
+      if (form.isConnected) select(entry.asset);
+    } catch (err) {
+      if (form.isConnected) {
+        const error = el(
+          "p",
+          "error",
+          err instanceof TypeError ? errorText.TELEGRAM_UNAVAILABLE : err.message,
+        );
+        error.setAttribute("role", "alert");
+        submit.after(error);
+        error.scrollIntoView({ block: "nearest" });
+      }
+    } finally {
+      submit.disabled = ref.disabled = pending = false;
+      list.inert = false;
+      submit.textContent = "Загрузить";
+    }
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    load(ref.value);
+  };
+  content.append(form, el("h3", "catalog-heading", "Доступны в Telegram"), notice, list);
+  request("./app/telegram-gifts")
+    .then((r) => r.json())
+    .then((data) => {
+      if (!form.isConnected) return;
+      notice.hidden = data.gifts.length > 0;
+      notice.textContent = "Сейчас нет доступных обычных подарков.";
+      for (const entry of data.gifts) {
+        const local = [...gifts.values()].find(
+          (g) => g.kind === "regular" && g.title === entry.title && g.stars === entry.stars,
+        );
+        const b = button("", "telegram-row", () => load(entry.id));
+        b.append(
+          local
+            ? artwork(local.asset)
+            : entry.emoji
+              ? el("span", "gift-symbol", entry.emoji)
+              : icon("gift", 26),
+          el("span", "truncate", local ? giftName(local) : entry.title),
+          el("small", "", entry.stars + " Stars"),
+          icon("right", 16),
+        );
+        list.append(b);
+      }
+    })
+    .catch(() => {
+      notice.textContent = errorText.TELEGRAM_UNAVAILABLE;
+    });
+}
 function picker(select = (ref) => editEvent(-1, ref), cancel) {
   modal("Выберите подарок", cancel);
+  if (telegramGifts)
+    content.append(
+      button(
+        "Загрузить из Telegram",
+        "primary",
+        () => telegramPicker(select, () => picker(select, cancel)),
+        "plane",
+      ),
+    );
   if (!gifts.size) {
     content.append(
-      el("p", "hint", "Каталог пока пуст. Установите набор подарков на сервере и обновите страницу."),
+      el(
+        "p",
+        "hint",
+        telegramGifts
+          ? "Загрузите первый подарок из Telegram."
+          : "Каталог пока пуст. Установите набор подарков на сервере и обновите страницу.",
+      ),
     );
     return;
   }
@@ -855,6 +1104,10 @@ function more() {
   );
 }
 async function renderVideo() {
+  if (draft.events.some((e) => e.kind === "gift" && !gifts.has(e.asset))) {
+    toast(errorText.ASSET_MISSING);
+    return;
+  }
   modal("Создание видео");
   const current = ++generation;
   const controller = (renderController = new AbortController());
@@ -1019,6 +1272,7 @@ async function start() {
   }
   try {
     const data = await (await request("./app/catalog")).json();
+    telegramGifts = data.telegramGifts === true;
     gifts = new Map(data.gifts.map((item) => [item.asset, item]));
     storeKey = "chat-studio.v1." + data.user;
     draft = example();
@@ -1028,6 +1282,8 @@ async function start() {
         const previous = JSON.parse(cached);
         validate(previous);
         draft = previous;
+        if (draft.events.some((e) => e.kind === "gift" && !gifts.has(e.asset)))
+          toast(errorText.ASSET_MISSING);
       }
     } catch {
       toast("Черновик недоступен. Открыт пример.");

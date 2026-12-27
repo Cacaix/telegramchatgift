@@ -74,6 +74,35 @@ class FakeBot:
 class BotTests(unittest.TestCase):
     def setUp(self):
         self.f=FakeBot();self.b=BotGiftClient(TOKEN,private_demo_only=True,transport=self.f)
+    def test_available_only_exposes_numeric_ids_prices_and_optional_emoji(self):
+        self.assertEqual(self.b.available(), [{"id": GIFT_ID, "stars": 15}])
+        self.assertEqual(len(self.f.calls), 1)
+        self.f.gift["sticker"]["emoji"] = "🚀"
+        self.assertEqual(self.b.available(), [{"id": GIFT_ID, "stars": 15, "emoji": "🚀"}])
+        self.f.gift["id"] = "../file"
+        self.assertEqual(self.b.available(), [])
+
+    def test_static_fallback_only_for_pinned_rocket_and_no_expression_in_output(self):
+        from gift_importer.bot_api import _static_rocket
+        with self.assertRaises(ImportFailure):
+            _static_rocket(self.f.tgs["regular_fixture"])
+        doc = json.loads(gzip.decompress(self.f.tgs["regular_fixture"]))
+        end = {"a": 0, "k": 76, "x": "never evaluated"}
+        shapes = [{"it": [{}, {"e": end}]}]
+        doc["assets"] = [{"id": "test", "layers": [{"ty": 4, "shapes": shapes} for _ in range(12)]}]
+        for layer in doc["assets"][0]["layers"][:11]:
+            layer["shapes"] = []
+        raw = gzip.compress(json.dumps(doc).encode(), mtime=0)
+        self.f.tgs["regular_fixture"] = raw
+        self.f.gift["sticker"]["file_size"] = len(raw)
+        with self.assertRaisesRegex(ImportFailure, "lottie_expression"):
+            self.b.regular(GIFT_ID, "Rocket", static_fallback=True)
+        with patch("gift_importer.bot_api.ROCKET_TGS_SHA256", hashlib.sha256(raw).hexdigest()):
+            m, assets = self.b.regular(GIFT_ID, "Rocket", static_fallback=True)
+        self.assertNotIn(b"never evaluated", assets["animation"].lottie)
+        self.assertEqual(m["animation"]["original_tgs_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertNotEqual(m["animation"]["source_tgs"]["sha256"], hashlib.sha256(raw).hexdigest())
+
     def test_require_attestation_and_token(self):
         with self.assertRaisesRegex(ImportFailure,"private_demo_attestation_required"):
             BotGiftClient(TOKEN,private_demo_only=False,transport=self.f)

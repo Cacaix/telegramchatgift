@@ -2,7 +2,9 @@ package org.telegram.renderer;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.os.Bundle;
 import android.os.Looper;
 import android.view.View;
@@ -69,6 +71,9 @@ final class ChatActivityCapture {
     private final String rawFormat = StreamingNativeCapture.detectRawPixelFormat();
     private int nextRow, nextDraft;
     private long clock;
+    private Bitmap stagingLabel;
+    private Bitmap avatar;
+    private Paint stagingBackground;
 
     // The coordinator owns this private directory and is the only writer on stdin.
     // Keep the Android runtime and theme alive. Each request gets a new fragment,
@@ -185,6 +190,25 @@ final class ChatActivityCapture {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
         mark();
         layout();
+        if (!plan.otherStatus.isEmpty()) {
+            // Reserve the system inset for the original, verifiable Telegram subtitle.
+            // Draw it once before giving the subtitle view to the selected presence.
+            stagingLabel = Bitmap.createBitmap(188, 32, Bitmap.Config.ARGB_8888);
+            Canvas labelCanvas = new Canvas(stagingLabel);
+            labelCanvas.translate(-216, -108);
+            screen.draw(labelCanvas);
+            stagingBackground = new Paint(Paint.ANTI_ALIAS_FLAG);
+            stagingBackground.setColor(stagingLabel.getPixel(0, 0));
+            mark();
+            layout();
+        }
+        if (!plan.otherAvatar.isEmpty()) {
+            byte[] data = java.util.Base64.getDecoder().decode(
+                    plan.otherAvatar.substring(plan.otherAvatar.indexOf(',') + 1));
+            avatar = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (avatar == null || avatar.getWidth() != avatar.getHeight() || avatar.getWidth() > 512)
+                throw new IllegalArgumentException("Invalid profile photo");
+        }
         screen.getLocationInWindow(origin);
         composer.getLocationInWindow(coordinates);
         composerBottom = coordinates[1] - origin[1] + composer.getHeight();
@@ -206,12 +230,17 @@ final class ChatActivityCapture {
         root.getViewTreeObserver().dispatchOnPreDraw();
     }
 
-    // Only the subtitle is reserved. The real ChatAvatarContainer draws it.
     private void mark() {
         View label = chat.getAvatarContainer().getSubtitleTextView();
-        if (label instanceof SimpleTextView v) v.setText("ПОСТАНОВКА");
-        else if (label instanceof AnimatedTextView v) v.setText("ПОСТАНОВКА", false);
-        else throw new IllegalStateException("Unsupported subtitle");
+        String text = stagingLabel == null ? "ПОСТАНОВКА" : plan.otherStatus;
+        boolean online = text.equals("в сети");
+        if (label instanceof SimpleTextView v) {
+            v.setText(text);
+            if (online) v.setTextColor(0xff6ab3f3);
+        } else if (label instanceof AnimatedTextView v) {
+            v.setText(text, false);
+            if (online) v.setTextColor(0xff6ab3f3);
+        } else throw new IllegalStateException("Unsupported subtitle");
         label.setVisibility(View.VISIBLE);
     }
 
@@ -307,10 +336,23 @@ final class ChatActivityCapture {
                     gift.update(ms - plan.rows.get(index).at());
             }
         }
+        // A collectible can refresh the peer and rebind the default avatar.
+        // Restore this scene's image after Telegram has finished binding the row.
+        if (avatar != null) {
+            var photo = chat.getAvatarContainer().getAvatarImageView();
+            if (photo.getImageReceiver().getBitmap() != avatar) {
+                photo.setRoundRadius(AndroidUtilities.dp(24));
+                photo.setImageBitmap(avatar);
+            }
+        }
         int save = canvas.save();
         screen.draw(canvas);
         canvas.restoreToCount(save);
         if (keyboard != null) keyboard.draw(canvas, ms, plan.offset);
+        if (stagingLabel != null) {
+            canvas.drawRoundRect(248, 4, 472, 44, 20, 20, stagingBackground);
+            canvas.drawBitmap(stagingLabel, 266, 8, null);
+        }
         for (int i = 0; i < list.getChildCount(); i++) {
             View cell = list.getChildAt(i);
             MessageObject msg =
@@ -345,7 +387,8 @@ final class ChatActivityCapture {
     // A streaming client receives frames before whole-file verification.
     // Check the same letter bands as the decoder before releasing any raw frame.
     private void requireLabel(byte[] reference, int[] rgb) {
-        pixels.getPixels(rgb, 0, 188, 216, 108, 188, 32);
+        pixels.getPixels(rgb, 0, 188, stagingLabel == null ? 216 : 266,
+                stagingLabel == null ? 108 : 8, 188, 32);
         for (int band = 0; band <= 172; band += 12) {
             int error = 0;
             for (int y = 0; y < 32; y++) {

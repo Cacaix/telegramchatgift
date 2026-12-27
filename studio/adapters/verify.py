@@ -40,8 +40,9 @@ def reference_label(*, legacy=False) -> Image.Image:
     return Image.frombytes("L", (188, 32), data)
 
 
-def label_error(frame: Image.Image, ref: Image.Image, *, legacy=False) -> float:
-    actual = frame.crop(LEGACY_BOX if legacy else LABEL_BOX).convert("L")
+def label_error(frame: Image.Image, ref: Image.Image, *, legacy=False, presence=False) -> float:
+    box = (266, 8, 454, 40) if presence else LABEL_BOX
+    actual = frame.crop(LEGACY_BOX if legacy else box).convert("L")
     # Compare each letter band as well as the entire subtitle. A replacement
     # colored bar, blank frame or an erased part of the text must not pass.
     diff = ImageChops.difference(actual, ref)
@@ -241,6 +242,7 @@ class OutputVerifier:
         tmp = folder.parent
         legacy = plan["compiler"] == "studio-1.0"
         label = reference_label(legacy=legacy)
+        presence = any(p.get("status") and p["id"] != plan["selfId"] for p in plan.get("participants", []))
         try:
             check_observations(observations, snapshot)
             motion = Motion(observations, plan)
@@ -297,7 +299,7 @@ class OutputVerifier:
                 command, stage="verify", cwd=folder, tmp=tmp, stdout=sp.PIPE, inherited=(lease,)
             ) as decoder:
                 for i, frame in enumerate(_frames(decoder.stdout, self.host.timeout)):
-                    value = label_error(frame, label, legacy=legacy)
+                    value = label_error(frame, label, legacy=legacy, presence=presence)
                     if value > 14:
                         fail(f"В кадре {i} не подтверждена пометка «ПОСТАНОВКА».", "LABEL_MISSING")
                     peak = max(value, peak)

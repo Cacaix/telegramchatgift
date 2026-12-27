@@ -22,7 +22,14 @@
         "required": ["id", "name"],
         "properties": {
           "id": { "$ref": "#/$defs/id" },
-          "name": { "$ref": "#/$defs/text" }
+          "name": { "$ref": "#/$defs/text" },
+          "status": { "enum": ["online", "demo", "recently", "long_ago", "very_long_ago"] },
+          "avatar": {
+            "type": "string",
+            "maxLength": 174787,
+            "pattern": "^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$",
+            "description": "Квадратное фото до 512×512 и 128 КиБ после декодирования."
+          }
         }
       }
     },

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -14,14 +15,17 @@ from pathlib import Path
 
 from studio.adapters.catalog import LocalMedia
 from studio.adapters.demo import demo_materials
+from studio.adapters.imported import ImportedMedia
 from studio.adapters.live import runtime
 from studio.adapters.materials import read_material
 from studio.adapters.native import NativeHost, elapsed_ms
 from studio.adapters.scene import decode_scene, scene_schema
 from studio.errors import Problem
+from studio.gift_transport import INTERNAL_PATH, MAX_ENVELOPE, SIGNATURE, encode, signature
 from studio.media.application import Catalog
 from studio.media.domain import BOT, MIRROR, check
 from studio.staging.application import prepare
+from studio.wire import parse
 
 MAX_BODY = 1024 * 1024
 MAX_DURATION = 120_000
@@ -129,7 +133,7 @@ class Service:
                 LOG.error("worker initialization failed (%s)", getattr(exc, "code", type(exc).__name__))
             self.stop.wait(1)
 
-    def render(self, raw, emit):
+    def render(self, raw, emit, *, imported=False):
         if not self.ready.is_set():
             raise Problem("WARMING_UP", "Идёт прогрев исполнителя.", stage="render")
         if not self.slot.acquire(blocking=False):
@@ -137,6 +141,13 @@ class Service:
         try:
             if not self.ready.is_set() or self.capture is None or self.capture.jvm.poll() is not None:
                 raise Problem("WARMING_UP", "Идёт прогрев исполнителя.", stage="render")
+            if imported:
+                packet = parse(raw)
+                if set(packet) != {"scene", "gifts"} or len(encode(packet["scene"])) > MAX_BODY:
+                    raise Problem("BAD_INPUT", "Неверная сцена.", stage="read")
+                doc = scene(encode(packet["scene"]))
+                media = ImportedMedia(self.media, doc, packet["gifts"])
+                return self.capture.render(prepare(doc, Catalog(media)).plan, emit, media=media)
             plan = prepare(scene(raw), self.catalog).plan
             return self.capture.render(plan, emit)
         finally:
@@ -182,15 +193,15 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(404, {"code": "NOT_FOUND"})
 
-    def _body(self):
+    def _body(self, limit=MAX_BODY):
         if self.headers.get_content_type() != "application/json":
             raise Problem("CONTENT_TYPE", "Ожидается application/json.", stage="read")
         sizes = self.headers.get_all("Content-Length", [])
         if "Transfer-Encoding" in self.headers or len(sizes) != 1:
             raise Problem("LENGTH_REQUIRED", "Укажите один Content-Length.", stage="read")
         size = sizes[0]
-        if not size.isascii() or not size.isdigit() or len(size) > 10 or int(size) > MAX_BODY:
-            raise Problem("BODY_LIMIT", "Размер JSON ограничен 1 МиБ.", stage="read")
+        if not size.isascii() or not size.isdigit() or len(size) > 10 or int(size) > limit:
+            raise Problem("BODY_LIMIT", "Слишком большой запрос.", stage="read")
         data = self.rfile.read(int(size))
         if len(data) != int(size):
             raise Problem("BAD_INPUT", "Неполное тело запроса.", stage="read")
@@ -199,7 +210,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         start = time.monotonic()
         self.close_connection = True
-        if self.path != "/v1/render":
+        key = os.getenv("STUDIO_BRIDGE_KEY", "")
+        internal = self.path == INTERNAL_PATH and bool(key)
+        if self.path != "/v1/render" and not internal:
             self._json(404, {"code": "NOT_FOUND"})
             return
         first = None
@@ -219,7 +232,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"{len(fragment):X}\r\n".encode("ascii") + fragment + b"\r\n")
 
         try:
-            checks = self.server.service.render(self._body(), emit)
+            if internal:
+                raw = self._body(MAX_ENVELOPE)
+                if not hmac.compare_digest(
+                    self.headers.get(SIGNATURE, "").encode(), signature(key, raw).encode()
+                ):
+                    self._json(403, {"code": "ACCESS_DENIED"})
+                    return
+                checks = self.server.service.render(raw, emit, imported=True)
+            else:
+                checks = self.server.service.render(self._body(), emit)
             # Finish chunked framing only after decoding and verifying the entire MP4.
             self.wfile.write(b"0\r\n\r\n")
             LOG.info(

@@ -14,6 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+from miniapp.telegram_gifts import GiftError, TelegramGifts
+from miniapp.telegram_gifts import item as gift_item
+from studio.gift_transport import GIFT_REF, INTERNAL_PATH, SIGNATURE
+
 STATIC = Path(__file__).parent / "static"
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -78,6 +82,13 @@ def preview_palette(palette):
     return result
 
 
+def imported_item(bundle):
+    gift = gift_item(bundle)
+    if gift["kind"] == "collectible":
+        gift["palette"] = preview_palette(bundle["manifest"]["backdrop"])
+    return gift
+
+
 def public_origin(url):
     parts = urlsplit(url)
     if (
@@ -136,7 +147,9 @@ class Downloads:
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, api, catalog, token="", url="", allowed=(), prefix="", index=None):
+    def __init__(
+        self, address, api, catalog, token="", url="", allowed=(), prefix="", index=None, imports=None
+    ):
         if bool(token) != bool(url) or (allowed and not token):
             raise ValueError("Set both MINIAPP_URL and MINIAPP_BOT_TOKEN for Telegram mode")
         self.origin = public_origin(url) if url else ""
@@ -148,6 +161,7 @@ class Gateway(ThreadingHTTPServer):
                 raise ValueError("Invalid private catalog snapshot")
             self.index = snapshot["gifts"]
         self.token, self.allowed = token, set(allowed)
+        self.imports = imports if token else None
         self.catalog = Path(catalog)
         self.api = urlsplit(api)
         if self.api.scheme != "http" or not self.api.hostname or self.api.path not in ("", "/"):
@@ -289,15 +303,23 @@ class Handler(BaseHTTPRequestHandler):
         if not uid:
             return
         try:
+            imports = self.server.imports
+            if path == "/app/telegram-gifts" and imports:
+                return self.reply(200, {"gifts": imports.query(uid)})
             if path == "/app/catalog":
                 gifts = self.server.gifts()
                 for item in gifts:
                     if item["kind"] == "collectible":
                         palette = self.server.manifest(item["asset"])["backdrop"]
                         item["palette"] = preview_palette(palette)
-                return self.reply(200, {"user": uid, "gifts": gifts})
+                if imports:
+                    gifts.extend(imported_item(bundle) for bundle in imports.catalog(uid))
+                return self.reply(200, {"user": uid, "gifts": gifts, "telegramGifts": bool(imports)})
             if path.startswith(("/app/gifts/", "/app/patterns/")):
                 ref = path.split("/", 3)[-1]
+                if imports and GIFT_REF.fullmatch(ref):
+                    role = "pattern" if path.startswith("/app/patterns/") else "animation"
+                    return self.reply(200, imports.preview(uid, ref, role))
                 if ASSET.fullmatch(ref) and any(g["asset"] == ref for g in self.server.gifts()):
                     base = self.server.catalog / ref
                     manifest = self.server.manifest(ref)
@@ -309,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
                     if hashlib.sha256(data).hexdigest() != part["sha256"]:
                         raise ValueError
                     return self.reply(200, data, cache="no-store")
+        except GiftError as exc:
+            return self.reply(exc.status, {"code": exc.code})
         except (OSError, ValueError, KeyError, http.client.HTTPException):
             return self.reply(502, {"code": "NOT_READY"})
         self.reply(404, {"code": "NOT_FOUND"})
@@ -317,9 +341,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.close_connection = True
-        if not self.valid_host() or not self.user():
+        if not self.valid_host():
             return
-        if self.path != "/app/render":
+        uid = self.user()
+        if not uid:
+            return
+        imports = self.server.imports
+        importing = self.path == "/app/telegram-gifts" and imports is not None
+        if self.path != "/app/render" and not importing:
             return self.reply(404, {"code": "NOT_FOUND"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"code": "CONTENT_TYPE"})
@@ -334,19 +363,41 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(lengths[0]))
         if len(body) != int(lengths[0]):
             return self.reply(400, {"code": "BAD_INPUT"})
+        if importing:
+            try:
+                payload = json.loads(body)
+                if (
+                    len(body) > 1024
+                    or not isinstance(payload, dict)
+                    or set(payload) != {"reference"}
+                    or not isinstance(payload["reference"], str)
+                ):
+                    raise GiftError("GIFT_REFERENCE")
+                return self.reply(200, imported_item(imports.query(uid, payload["reference"])))
+            except GiftError as exc:
+                return self.reply(exc.status, {"code": exc.code})
+            except (ValueError, RecursionError):
+                return self.reply(400, {"code": "GIFT_REFERENCE"})
+            except OSError:
+                return self.reply(503, {"code": "NOT_READY"})
         if not self.server.slot.acquire(blocking=False):
             return self.reply(429, {"code": "WORKER_BUSY"})
         try:
-            self.render(body)
+            self.render(body, imports.packet(uid, body) if imports else None)
+        except GiftError as exc:
+            self.reply(exc.status, {"code": exc.code})
         finally:
             self.server.slot.release()
 
-    def render(self, body):
+    def render(self, body, packet=None):
         conn = self.server.upstream()
         started = False
         saved = None
         try:
-            conn.request("POST", "/v1/render", body, {"Content-Type": "application/json"})
+            headers = {"Content-Type": "application/json"}
+            if packet:
+                body, headers[SIGNATURE] = packet
+            conn.request("POST", INTERNAL_PATH if packet else "/v1/render", body, headers)
             with conn.getresponse() as response:
                 if response.status != 200:
                     return self.reply(response.status, response.read(65536))
@@ -397,15 +448,19 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     allowed = [int(x) for x in os.getenv("MINIAPP_USERS", "").split(",") if x.strip()]
+    token = os.getenv("MINIAPP_BOT_TOKEN", "").strip()
+    key = os.getenv("STUDIO_BRIDGE_KEY", "")
+    directory = os.getenv("MINIAPP_IMPORTS", "/tmp/telegram-gifts")
     with Gateway(
         (os.getenv("MINIAPP_BIND", "127.0.0.1"), 8081),
         os.getenv("STUDIO_API", "http://127.0.0.1:8080"),
         os.getenv("STUDIO_GIFTS", ".studio/gifts"),
-        os.getenv("MINIAPP_BOT_TOKEN", "").strip(),
+        token,
         os.getenv("MINIAPP_URL", "").strip(),
         allowed,
         prefix=os.getenv("MINIAPP_PATH", ""),
         index=os.getenv("MINIAPP_GIFT_INDEX"),
+        imports=TelegramGifts(token, key, directory) if token and key else None,
     ) as server:
         print("Mini App ready:", "Telegram" if server.token else "localhost only")
         server.serve_forever()

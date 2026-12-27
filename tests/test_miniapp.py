@@ -110,6 +110,39 @@ class MiniAppTests(unittest.TestCase):
         self.addCleanup(response.close)
         return response
 
+    def test_live_import_requires_a_signed_launch_and_only_accepts_a_reference(self):
+        from unittest.mock import Mock
+
+        imports = self.gateway.imports = Mock()
+        imports.query.return_value = [{"id": "123", "stars": 15, "title": "Test"}]
+        path = "/app/telegram-gifts"
+        self.assertEqual(self.request(path, auth=False).status, 401)
+        self.assertEqual(self.request(path, b'{"reference":"123"}', auth=False).status, 401)
+        self.assertEqual(self.request("/internal/render", b"{}").status, 404)
+        for payload in (b'{"reference":123}', b'{"reference":"123","manifest":{}}', b"[]", b"null"):
+            self.assertEqual(self.request(path, payload).status, 400)
+        imports.query.assert_not_called()
+        self.assertEqual(json.loads(self.request(path).read())["gifts"][0]["id"], "123")
+        imports.query.assert_called_once_with("25")
+        imports.query.return_value = {
+            "manifest": {
+                "type": "regular",
+                "title": "Test",
+                "stars": 15,
+                "provenance": "telegram-bot-api-readonly",
+            },
+            "animation": "private",
+        }
+        response = self.request(path, b'{"reference":"123"}')
+        self.assertEqual(response.status, 200)
+        entry = json.loads(response.read())
+        self.assertNotIn("animation", entry)
+        self.assertTrue(entry["asset"].startswith("tg-"))
+        imports.query.assert_called_with("25", "123")
+        imports.preview.return_value = b'{"layers":[]}'
+        self.assertEqual(self.request("/app/gifts/" + entry["asset"]).read(), imports.preview.return_value)
+        imports.preview.assert_called_once_with("25", entry["asset"], "animation")
+
     def test_server_prefix_and_catalog_work_without_a_renderer(self):
         index = self.root / "catalog.json"
         index.write_text(

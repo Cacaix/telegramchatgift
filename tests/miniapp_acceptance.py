@@ -1,7 +1,9 @@
 """Opt-in Telegram-mode gateway test using local fixtures, never the Telegram network."""
 
+import base64
 import hashlib
 import http.client
+import io
 import json
 import os
 import subprocess
@@ -9,6 +11,8 @@ import time
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from PIL import Image
 
 from miniapp.server import Gateway
 
@@ -35,7 +39,7 @@ class MiniAppLive(unittest.TestCase):
             serve(
                 Gateway(
                     ("127.0.0.1", 0),
-                    "http://127.0.0.1:8080",
+                    os.getenv("STUDIO_TEST_API", "http://127.0.0.1:8080"),
                     os.getenv("STUDIO_GIFT_DIR", ".studio/gifts"),
                     TOKEN,
                     SITE,
@@ -50,7 +54,14 @@ class MiniAppLive(unittest.TestCase):
             self.assertIn("palette", gifts["diamond-ring-silver@1"])
             for path in ("gifts/love-heart@1", "patterns/diamond-ring-silver@1"):
                 self.assertIn("layers", json.loads(self.request("/app/" + path).read()))
-            raw = Path("docs/examples/gifts.scene.json").read_bytes()
+            scene = json.loads(Path("docs/examples/gifts.scene.json").read_bytes())
+            with io.BytesIO() as image:
+                Image.new("RGB", (192, 192), (30, 214, 127)).save(image, format="PNG")
+                avatar = "data:image/png;base64," + base64.b64encode(image.getvalue()).decode()
+            peer = next(p for p in scene["participants"] if p["id"] != scene["selfId"])
+            peer.update(status="very_long_ago", avatar=avatar)
+            next(e for e in scene["events"] if e["id"] == "ring")["senderId"] = peer["id"]
+            raw = json.dumps(scene).encode()
             start = time.monotonic()
             response = self.request("/app/render", raw)
             self.assertTrue(response.chunked)
@@ -87,6 +98,35 @@ class MiniAppLive(unittest.TestCase):
                 json.loads(proof.stdout)["streams"],
                 [{"width": 720, "height": 1600, "codec_name": "h264", "nb_read_frames": "270"}],
             )
+            # A collectible rebinds the peer in ChatActivity. Check the center of the avatar
+            # in every decoded frame, including the first frame after each gift appears.
+            samples = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-i",
+                    "pipe:0",
+                    "-vf",
+                    "crop=16:16:154:96,scale=1:1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ],
+                input=data,
+                capture_output=True,
+                timeout=90,
+                check=True,
+            ).stdout
+            self.assertEqual(len(samples), 3 * 270)
+            for i in range(270):
+                rgb = tuple(samples[3 * i : 3 * i + 3])
+                self.assertTrue(
+                    all(abs(a - b) < 18 for a, b in zip(rgb, (30, 214, 127), strict=True)),
+                    f"Profile photo changed at frame {i}: {rgb}",
+                )
             print(f"firstBytesMs={first:.0f} bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}")
         finally:
             for _, path in self.gateway.downloads.items.values():

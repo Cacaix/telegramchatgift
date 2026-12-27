@@ -1,6 +1,6 @@
 name: telegramchat
 x-studio: &studio
-  image: telegramchat-miniapp:server-v1
+  image: telegramchat-miniapp:server-v2
   pull_policy: never
   restart: unless-stopped
   env_file: .env
@@ -26,11 +26,13 @@ services:
       STUDIO_API: http://127.0.0.1:18446
       STUDIO_GIFTS: /opt/gifts
       MINIAPP_GIFT_INDEX: /opt/catalog.json
+      MINIAPP_IMPORTS: /var/lib/telegram-gifts
       MINIAPP_VIDEO_MIB: "64"
       MINIAPP_CACHE_MIB: "64"
     volumes:
       - ./gifts:/opt/gifts:ro
       - ./catalog.json:/opt/catalog.json:ro
+      - ./telegram-gifts:/var/lib/telegram-gifts
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=132m
     healthcheck:

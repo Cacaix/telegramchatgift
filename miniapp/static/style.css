@@ -287,6 +287,107 @@ h2 {
   font-size: 17px;
   background: linear-gradient(145deg, #fc8f99, #db4879);
 }
+.avatar img,
+.profile img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+#stageMark {
+  background: #1c2936;
+  color: #9eafbf;
+  text-align: center;
+  font-size: 11px;
+  padding-top: 6px;
+  letter-spacing: 0.05em;
+  line-height: 15px;
+  flex-shrink: 0;
+}
+#presence.online {
+  color: #6ab3f3;
+}
+.person-editor {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.photo-control,
+.person-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.photo-control {
+  justify-items: center;
+  align-self: center;
+  padding-top: 12px;
+}
+.pick-photo {
+  position: relative;
+  border-radius: 50%;
+}
+.pick-photo .avatar {
+  width: 64px;
+  height: 64px;
+  font-size: 26px;
+}
+.camera {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  border-radius: 50%;
+  background: var(--primary);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #1b212b;
+}
+.remove-photo {
+  font-size: 13px;
+  color: var(--pink);
+  min-height: 26px;
+}
+.person-fields select {
+  font-size: 14px;
+  color: #bcd3ed;
+}
+.catalog-heading {
+  font-size: 15px;
+  margin: 4px 0 0;
+}
+.telegram-list {
+  display: grid;
+  gap: 4px;
+}
+.telegram-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto 16px;
+  justify-items: start;
+  gap: 10px;
+  padding: 7px 10px;
+  background: #232c38;
+  text-align: left;
+}
+.telegram-row .art {
+  width: 40px;
+  height: 40px;
+}
+.gift-symbol {
+  justify-self: center;
+  font-size: 30px;
+}
+.telegram-row small {
+  color: var(--dim);
+}
+.telegram-row .truncate {
+  max-width: 100%;
+}
+.telegram-list[inert] {
+  opacity: 0.55;
+}
 .me .avatar {
   background: linear-gradient(145deg, #60c9ff, #3178ee);
 }

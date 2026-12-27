@@ -117,7 +117,7 @@ class Capture:
         if encoder.returncode:
             raise Problem("ENCODE_FAILED", "Сбой кодирования MP4.", stage="encode")
 
-    def render(self, plan, emit):
+    def render(self, plan, emit, *, media=None):
         """A failed or interrupted job never leaves a writer attached to the next job."""
         work = self.root / uuid.uuid4().hex
         work.mkdir()
@@ -126,7 +126,7 @@ class Capture:
             inputs = work / "input"
             inputs.mkdir()
             (inputs / "plan.json").write_bytes(plan.data)
-            self.media.stage(document, inputs / "assets")
+            (media if media is not None else self.media).stage(document, inputs / "assets")
             os.mkfifo(work / "frames", mode=0o600)
             command = self.host._encoder_args(None, document["output"]["fps"], fifo=work / "frames")
             deadline = time.monotonic() + self.host.timeout

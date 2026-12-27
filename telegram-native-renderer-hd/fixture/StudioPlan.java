@@ -31,7 +31,7 @@ final class StudioPlan {
     final Map<Integer, GiftTrack> gifts = new HashMap<>();
     private final Map<String,String> manifests = new HashMap<>();
     final Path root;
-    final String hash, selfName, otherName, keyboardManifest, chatDate;
+    final String hash, selfName, otherName, otherStatus, otherAvatar, keyboardManifest, chatDate;
     final int fps, frameCount, offset, enterMs;
     final long durationMs;
     final JSONArray observed = new JSONArray();
@@ -91,7 +91,18 @@ final class StudioPlan {
         JSONArray people = plan.getJSONArray("participants");
         int own = people.getJSONObject(0).getString("id").equals(self) ? 0 : 1;
         selfName = people.getJSONObject(own).getString("name");
-        otherName = people.getJSONObject(1-own).getString("name");
+        JSONObject other = people.getJSONObject(1-own);
+        otherName = other.getString("name");
+        otherAvatar = other.optString("avatar", "");
+        otherStatus = switch (other.optString("status", "")) {
+            case "" -> "";
+            case "online" -> "в сети";
+            case "demo" -> "демонстрация";
+            case "recently" -> "был недавно";
+            case "long_ago" -> "был давно";
+            case "very_long_ago" -> "был очень давно";
+            default -> throw new IllegalArgumentException("Invalid participant status");
+        };
         JSONObject kb = plan.getJSONObject("keyboard");
         keyboardManifest = kb.has("asset") ? manifest(kb.getString("asset")) : "";
         offset = kb.optInt("offsetMs", 0);

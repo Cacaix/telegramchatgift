@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import base64
 import http.client
+import io
 import json
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
+from PIL import Image
+
 from studio.adapters.live import fragments
 from studio.errors import Problem
+from studio.gift_transport import INTERNAL_PATH, SIGNATURE, signature
 from studio.http import MAX_BODY, Handler, Service, scene, warmup
 from studio.wire import canonical
 
@@ -64,6 +69,36 @@ class HTTPLimitsTest(unittest.TestCase):
         for doc in (example(), example("floris"), example("static"), warmup()):
             self.assertEqual(scene(canonical(doc)), doc)
 
+    def test_profile_photos_and_statuses(self):
+        doc = warmup()
+        actor = doc["participants"][1]
+
+        def photo(size, fmt="JPEG"):
+            with io.BytesIO() as data:
+                Image.new("RGB", size).save(data, fmt)
+                return "data:image/" + fmt.lower() + ";base64," + base64.b64encode(data.getvalue()).decode()
+
+        for status in ("online", "demo", "recently", "long_ago", "very_long_ago"):
+            actor.update(status=status, avatar=photo((256, 256)))
+            doc["participants"][0]["avatar"] = photo((512, 512), "PNG")
+            self.assertEqual(scene(canonical(doc)), doc)
+        actor["status"] = "custom"
+        with self.assertRaises(Problem):
+            scene(canonical(doc))
+        del actor["status"]
+        for invalid in (
+            "https://example.org/a.jpg",
+            "data:image/png;base64,QQ==",
+            photo((513, 513)),
+            photo((32, 16)),
+            photo((32, 32)).replace("jpeg", "png"),
+            "data:image/png;base64," + "A" * 175000,
+        ):
+            actor["avatar"] = invalid
+            with self.assertRaises(Problem) as failure:
+                scene(canonical(doc))
+            self.assertEqual(failure.exception.field, "/participants/1/avatar")
+
     def test_resource_limits_apply_only_to_http(self):
         doc = example()
         doc["output"]["durationMs"] = 120001
@@ -118,6 +153,17 @@ class WireTest(unittest.TestCase):
         self.assertEqual(self.send("/missing").status, 404)
         self.service.ready.set()
         self.assertEqual(json.loads(self.send("/readyz").read()), {"ready": True, "busy": False})
+
+    def test_import_channel_authenticates_the_actual_packet(self):
+        body = canonical({"scene": warmup(), "gifts": {}})
+        with patch.dict("os.environ", STUDIO_BRIDGE_KEY=""):
+            self.assertEqual(self.send(INTERNAL_PATH, body).status, 404)
+        key = "ab" * 32
+        headers = {"Content-Type": "application/json", SIGNATURE: signature(key, body)}
+        with patch.dict("os.environ", STUDIO_BRIDGE_KEY=key):
+            self.assertEqual(self.send(INTERNAL_PATH, body).status, 403)
+            self.assertEqual(self.send(INTERNAL_PATH, body + b" ", headers).status, 403)
+            self.assertEqual(self.send(INTERNAL_PATH, body, headers).status, 503)
 
     def test_busy_and_cold_requests_do_not_queue(self):
         raw = canonical(example())

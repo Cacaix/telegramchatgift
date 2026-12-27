@@ -7,6 +7,7 @@ produce explicitly synthetic test fixtures, not official provenance.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -168,11 +169,25 @@ def sticker_ref(data: Any) -> StickerRef:
         _size(val.get("file_size")), width, height
     )
 
+# This Telegram Rocket revision has one After Effects expression on a static trim
+# path. Android uses its exported static value. Never forward or run the expression.
+ROCKET_TGS_SHA256 = "8e29fb5e76c1e4b5932697911bafa38984cba84ec82a97209b230e404f631353"
+
+def _static_rocket(raw: bytes) -> bytes:
+    require(hashlib.sha256(raw).hexdigest() == ROCKET_TGS_SHA256, "unsupported_rocket_revision")
+    document = json.loads(gzip.decompress(raw))
+    end = document["assets"][0]["layers"][11]["shapes"][0]["it"][1]["e"]
+    require(end["a"] == 0 and end["k"] == 76 and isinstance(end["x"], str), "invalid_rocket_fallback")
+    del end["x"]
+    return gzip.compress(json.dumps(document, separators=(",", ":"), ensure_ascii=False).encode(), mtime=0)
+
+
 @dataclass(frozen=True)
 class NativeAsset:
     tgs: bytes = field(repr=False)
     lottie: bytes = field(repr=False)
     info: dict[str, Any]
+    original_tgs_sha256: str | None = None
     def manifest(self, role: str) -> dict[str, Any]:
         stem = "animation" if role == "animation" else "pattern"
         raw_hash = hashlib.sha256(self.tgs).hexdigest()
@@ -183,6 +198,8 @@ class NativeAsset:
             "catalog_asset_url": "https://core.telegram.org/bots/api#getfile",
             "source_tgs": {"path": stem + ".tgs", "sha256": raw_hash, "size": len(self.tgs)},
             "timeline": self.info,
+            **({"original_tgs_sha256": self.original_tgs_sha256, "transform": "static-trim-end"}
+               if self.original_tgs_sha256 else {}),
         }
 
 class BotGiftClient:
@@ -231,7 +248,7 @@ class BotGiftClient:
         value = safe_text(value)
         require(not TOKEN.search(value) and self.__token not in value, "secret_in_visual_metadata")
         return value
-    def _download(self, ref: StickerRef) -> NativeAsset:
+    def _download(self, ref: StickerRef, *, static_fallback: bool = False) -> NativeAsset:
         info = _mapping(self._call("getFile", {"file_id": ref.file_id}), "invalid_bot_file")
         # file_unique_id is stable across bot sessions, while file_id can be refreshed.
         require(info.get("file_unique_id") == ref.file_unique_id, "bot_file_identity_mismatch")
@@ -244,10 +261,14 @@ class BotGiftClient:
         raw = self._request("GET", ROOT + "/file/bot" + self.__token + "/" + path, None, MAX_BYTES)
         if size is not None:
             require(len(raw) == size, "bot_file_size_mismatch")
+        original = None
+        if static_fallback and hashlib.sha256(raw).hexdigest() == ROCKET_TGS_SHA256:
+            original = ROCKET_TGS_SHA256
+            raw = _static_rocket(raw)
         lottie, timeline = decode_lottie(raw)
         require(self.__token.encode() not in lottie and not TOKEN.search(lottie.decode("utf-8")), "secret_in_visual_asset")
         require((timeline["width"], timeline["height"]) == (ref.width, ref.height), "bot_sticker_dimension_mismatch")
-        return NativeAsset(raw, lottie, timeline)
+        return NativeAsset(raw, lottie, timeline, original)
     def _common(self, kind: str, title: str, methods: list[str]) -> dict[str, Any]:
         evidence = {
             "source": "official Telegram Bot API read-only" if not self.test_only else "synthetic offline Bot API response fixture",
@@ -261,7 +282,25 @@ class BotGiftClient:
         if self.test_only:
             m["test_only"] = True
         return m
-    def regular(self, gift_id: str, title: str) -> tuple[dict[str, Any], dict[str, NativeAsset]]:
+    def available(self) -> list[dict[str, Any]]:
+        """Return selection fields only. Telegram file identifiers stay in the importer."""
+        result = _mapping(self._call("getAvailableGifts", {}), "invalid_bot_catalog")
+        rows = result.get("gifts")
+        require(type(rows) is list and len(rows) <= MAX_CATALOG, "bot_catalog_size_limit")
+        catalog = []
+        for row in rows:
+            if (type(row) is not dict or type(row.get("id")) is not str
+                    or not re.fullmatch(r"[0-9]{1,32}", row["id"])
+                    or type(row.get("star_count")) is not int or not 0 < row["star_count"] <= 100000):
+                continue
+            entry = {"id": row["id"], "stars": row["star_count"]}
+            sticker = row.get("sticker")
+            emoji = sticker.get("emoji") if type(sticker) is dict else None
+            if type(emoji) is str and 0 < len(emoji) <= 12 and not emoji.isascii():
+                entry["emoji"] = emoji
+            catalog.append(entry)
+        return catalog
+    def regular(self, gift_id: str, title: str, *, static_fallback: bool = False) -> tuple[dict[str, Any], dict[str, NativeAsset]]:
         gift_id = _identifier(gift_id, GIFT_ID, "invalid_bot_gift_id")
         title = self._safe_name(title)  # Bot API Gift has no title. Display label is supplied locally.
         result = _mapping(self._call("getAvailableGifts", {}), "invalid_bot_catalog")
@@ -272,7 +311,7 @@ class BotGiftClient:
         g = matches[0]
         stars = g.get("star_count")
         require(type(stars) is int and 0 <= stars <= 10**12, "invalid_bot_gift_stars")
-        asset = self._download(sticker_ref(g.get("sticker")))
+        asset = self._download(sticker_ref(g.get("sticker")), static_fallback=static_fallback)
         m = self._common("regular", title, ["getAvailableGifts", "getFile"])
         m.update(stars=stars, backdrop=None, model_name=None, pattern_name=None, animation=asset.manifest("animation"))
         m["source_evidence"]["title_source"] = "caller-supplied display label; Gift API has no name field"
