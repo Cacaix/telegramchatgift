@@ -91,7 +91,9 @@ const titles = {
 const giftName = (g) =>
   g?.kind === "regular"
     ? titles[g.asset.split("@")[0]] || titles[g.title.toLowerCase().replaceAll(" ", "-")] || g.title
-    : g?.title || "Подарок";
+    : g?.edition
+      ? g.title + " #" + String(g.edition).replace(/\B(?=(\d{3})+(?!\d))/g, " ")
+      : g?.title || "Подарок";
 const giftInfo = (g) =>
   !g ? "Выберите подарок заново" : g.kind === "regular" ? g.stars + " Stars" : g.model;
 const sheet = $("#sheet"),
@@ -600,11 +602,12 @@ function chatItem(e, i) {
     b.append(el("span", "service", "Загрузите подарок заново"));
     return b;
   }
+  const sender = actor(e.senderId).name;
   const card = el(
     "div",
     "gift-card",
     artwork(e.asset, playing ? "animate" : "still"),
-    el("strong", "truncate", "Отправитель · " + actor(e.senderId).name),
+    el("strong", "truncate", "Подарок от " + sender),
   );
   if (g.kind === "collectible") {
     card.classList.add("collectible");
@@ -625,13 +628,24 @@ function chatItem(e, i) {
         }
       });
     }
-    card.append(el("span", "", g.title));
-    if (!e.caption) card.append(el("span", "", g.model + " · " + g.backdrop + " · " + g.pattern));
+    card.append(el("span", "gift-ribbon", "подарок"), el("span", "gift-edition", giftName(g)));
+    if (!e.caption) {
+      const details = el("dl", "gift-details");
+      for (const [label, value] of [
+        ["Модель", g.model],
+        ["Узор", g.pattern],
+        ["Фон", g.backdrop],
+      ]) {
+        details.append(el("dt", "", label), el("dd", "", value));
+      }
+      card.append(details);
+    }
   }
   if (e.caption) card.append(el("span", "", e.caption));
   if (!e.caption && g.kind === "regular") card.append(el("span", "", giftName(g)));
-  card.append(el("span", "view-gift", "Смотреть"));
-  b.append(el("span", "service", actor(e.senderId).name), card);
+  card.append(el("span", "view-gift", "Посмотреть"));
+  const notice = sender + (mine ? " передал(а) подарок" : " передал(а) Вам подарок");
+  b.append(el("span", "service", notice), card);
   return b;
 }
 // The preview follows the media clock. Seeking, pausing and replaying never

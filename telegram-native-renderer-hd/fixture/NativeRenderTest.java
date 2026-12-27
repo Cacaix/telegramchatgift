@@ -9,9 +9,11 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.BitmapDrawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.AbsoluteSizeSpan;
 import android.util.TypedValue;
 import org.telegram.ui.ComposeDrawable;
-import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.Stars.StarGiftUniqueActionLayout;
 import android.widget.ImageView;
 import androidx.core.graphics.Insets;
@@ -243,14 +245,15 @@ public class NativeRenderTest {
         }
         assertTrue("Telegram strings weren't loaded", translations.size() > 2000);
         if (Boolean.getBoolean("studio.worker") || System.getProperty("studio.input") != null) {
-            translations.put("Gift2UniqueTitle", "Отправитель · %s");
-            translations.put("Gift2ActionTitle", "Отправитель ·");
+            translations.put("Gift2UniqueTitle", "Подарок от %s");
+            translations.put("Gift2UniqueRibbon", "подарок");
+            translations.put("Gift2ActionTitle", "Подарок от");
             translations.put("Gift2ActionTitleTo", "Получатель ·");
             translations.put("Gift2AttributeModel", "Модель");
             translations.put("Gift2AttributeBackdrop", "Фон");
             translations.put("Gift2AttributeSymbol", "Узор");
-            translations.put("Gift2UniqueView", "Смотреть");
-            translations.put("ActionGiftStarsView", "Смотреть");
+            translations.put("Gift2UniqueView", "Посмотреть");
+            translations.put("ActionGiftStarsView", "Посмотреть");
             translations.put("Gift2ActionOutInfoNoConvert", "Получатель · **%s**");
         }
         setField(Localization.class,null,"rawResBindings",ids);
@@ -367,7 +370,9 @@ public class NativeRenderTest {
     static void seedUser(String name, long id, boolean self) {
         TLRPC.TL_user user = new TLRPC.TL_user();
         user.id = id;
-        user.first_name = name;
+        // A scene supplies one display name. Telegram's getForcedFirstName would
+        // otherwise cut a multi-word nickname at the first ASCII space in gift titles.
+        user.first_name = name.replace(' ', '\u00a0');
         user.self = self;
         MessagesController.getInstance(0).putUser(user, false);
         if (self) UserConfig.getInstance(0).setCurrentUser(user);
@@ -391,7 +396,12 @@ public class NativeRenderTest {
         Scene spec = new Scene("","","","","",imported.title,imported.center,
                                imported.patternColor,imported.collectible);
         MessageObject message = giftMessage(spec, row.localId(), imported, row);
-        message.messageText = row.outgoing() ? plan.selfName : plan.otherName;
+        SpannableString notice = new SpannableString(row.outgoing()
+                ? plan.selfName + " передал(а) подарок"
+                : plan.otherName + " передал(а) Вам подарок");
+        notice.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(13)), 0, notice.length(),
+                       Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        message.messageText = notice;
         return message;
     }
 
@@ -422,8 +432,8 @@ public class NativeRenderTest {
             gift.gift_id = 700 + index;
             gift.title = scene.object;
             gift.slug = "";
-            // #0 is an explicit invalid local placeholder, never the public
-            // collectible serial or identifier and never an ownership claim.
+            // Keep a local placeholder in the protocol object. The display number
+            // comes from the verified public listing, if one is available.
             gift.num = row != null || imported!=null&&imported.externalDemo ? 0 : 100 + index * 29;
             gift.attributes = new ArrayList<>();
             var backdrop = new TL_stars.starGiftAttributeBackdrop();
@@ -481,16 +491,20 @@ public class NativeRenderTest {
         if (input.collectible) {
             receiver = cell.starGiftLayout.imageReceiver;
             input.bindPattern(cell.starGiftLayout);
-            // The native layout appends a catalog serial even to an offline object.
-            // Keep its text renderer, replacing only the staged presentation value.
-            setField(StarGiftUniqueActionLayout.class, cell.starGiftLayout,
-                     "subtitle", new org.telegram.ui.Components.Text(input.title, 12));
-            // An empty string still leaves the diagonal band. Suppress only the ribbon,
-            // keeping Telegram's native background, pattern, button and caption intact.
-            setField(StarGiftUniqueActionLayout.class, cell.starGiftLayout, "ribbon",
-                     new GiftSheet.RibbonDrawable(cell, 1.0f) {
-                         @Override public void draw(Canvas canvas) {}
-                     });
+            // The desktop card groups the public number with spaces, and lists
+            // the symbol above the backdrop. Keep Telegram's native Text objects.
+            var layout = cell.starGiftLayout;
+            setField(StarGiftUniqueActionLayout.class, layout, "subtitle",
+                     new org.telegram.ui.Components.Text(input.displayTitle, 12));
+            var table = (ArrayList<?>) getField(StarGiftUniqueActionLayout.class, layout, "table");
+            if (table.size() == 3) {
+                Object backdrop = table.get(1), symbol = table.get(2);
+                Field y = backdrop.getClass().getDeclaredField("y");
+                y.setAccessible(true);
+                float top = y.getFloat(backdrop);
+                y.setFloat(backdrop, y.getFloat(symbol));
+                y.setFloat(symbol, top);
+            }
         } else {
             Field field = ChatActionCell.class.getDeclaredField("imageReceiver");
             field.setAccessible(true);

@@ -152,6 +152,9 @@ class TelegramGifts:
                 m, assets = self.client.regular(ref, self.names.get(ref, "Подарок"), static_fallback=True)
             else:
                 m, assets = self.client.collectible(ref)
+                # getUniqueGift has matched the returned name to this slug. Include the
+                # public listing in the signed revision, never an owner or a transfer ID.
+                m["source_evidence"]["public_reference"] = "https://t.me/nft/" + ref
             bundle = {"manifest": m}
             for role, asset in assets.items():
                 if len(asset.tgs) > 262144 or len(asset.lottie) > 4194304:

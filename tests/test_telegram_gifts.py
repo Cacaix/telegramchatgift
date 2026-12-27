@@ -47,6 +47,46 @@ class TelegramGiftTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(GiftError):
                 reference(value)
 
+    def test_public_edition_is_preserved_without_account_data(self):
+        data = synthetic()
+        animation = NativeAsset(data, *decode_lottie(data))
+        sticker = dict(
+            file_id="fixture",
+            file_unique_id="unique_fixture",
+            width=512,
+            height=512,
+            is_animated=True,
+            is_video=False,
+            type="custom_emoji",
+        )
+        result = dict(
+            name="LightSword-83744",
+            base_name="Light Sword",
+            number=83744,
+            owner={"name": "private owner"},
+            model=dict(name="Sensei", sticker=sticker),
+            symbol=dict(name="Pineapple", sticker=sticker),
+            backdrop=dict(
+                name="Light Olive", colors=dict(center_color=1, edge_color=2, symbol_color=3, text_color=4)
+            ),
+        )
+        with (
+            patch.object(self.gifts.client, "_call", return_value=result),
+            patch.object(self.gifts.client, "_download", return_value=animation),
+        ):
+            bundle = self.gifts.query("one", "https://t.me/nft/LightSword-83744")
+        gift = imported_item(bundle)
+        self.assertEqual(gift["edition"], 83744)
+        self.assertEqual(gift["title"], "Light Sword")
+        self.assertNotIn(b"private owner", encode(bundle))
+        self.assertEqual(imported_item(self.gifts.get("one", gift["asset"])), gift)
+        meta = bundle["manifest"]["source_evidence"]
+        del meta["public_reference"]
+        self.assertNotIn("edition", imported_item(bundle))
+        self.assertNotEqual(imported_item(bundle)["asset"], gift["asset"])
+        meta["public_reference"] = "https://example.org/nft/Other-10"
+        self.assertNotIn("edition", imported_item(bundle))
+
     def regular(self):
         data = synthetic()
         lottie, timeline = decode_lottie(data)

@@ -82,10 +82,18 @@ def preview_palette(palette):
     return result
 
 
+def collectible_details(gift, manifest):
+    gift["palette"] = preview_palette(manifest["backdrop"])
+    link = manifest.get("source_evidence", {}).get("public_reference", "")
+    match = re.fullmatch(r"https://t\.me/nft/[a-zA-Z0-9_-]{1,96}-([1-9][0-9]{0,12})", link)
+    if match:
+        gift["edition"] = int(match[1])
+
+
 def imported_item(bundle):
     gift = gift_item(bundle)
     if gift["kind"] == "collectible":
-        gift["palette"] = preview_palette(bundle["manifest"]["backdrop"])
+        collectible_details(gift, bundle["manifest"])
     return gift
 
 
@@ -310,8 +318,7 @@ class Handler(BaseHTTPRequestHandler):
                 gifts = self.server.gifts()
                 for item in gifts:
                     if item["kind"] == "collectible":
-                        palette = self.server.manifest(item["asset"])["backdrop"]
-                        item["palette"] = preview_palette(palette)
+                        collectible_details(item, self.server.manifest(item["asset"]))
                 if imports:
                     gifts.extend(imported_item(bundle) for bundle in imports.catalog(uid))
                 return self.reply(200, {"user": uid, "gifts": gifts, "telegramGifts": bool(imports)})

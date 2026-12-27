@@ -18,7 +18,7 @@ import java.util.Set;
 /** Verified local adapter between a rights-cleared GiftImporter output and V6.
  * The metadata and artwork never come from the Telegram network at runtime. */
 public final class RecordingGiftInput {
-    public final String title,modelName,patternName,backdropName,provenance,animationJson;
+    public final String title,displayTitle,modelName,patternName,backdropName,provenance,animationJson;
     public final boolean collectible,publicMirrorDemo,officialBotDemo,apiFixtureDemo,externalDemo;
     public final int catalogStars;
     public final int center,edge,patternColor,text;
@@ -50,6 +50,14 @@ public final class RecordingGiftInput {
         String type=m.getString("type");
         if(!Set.of("regular","collectible").contains(type))throw new IllegalArgumentException("Unsupported gift type");
         collectible=type.equals("collectible");title=m.getString("title");
+        String reference = collectible && (publicMirrorDemo || officialBotDemo)
+                ? evidence.optString("public_reference", "") : "";
+        if (reference.matches("https://t[.]me/nft/[A-Za-z0-9_-]{1,96}-[1-9][0-9]{0,12}")) {
+            String digits = reference.substring(reference.lastIndexOf('-') + 1);
+            displayTitle = title + " #" + digits.replaceAll("(?<=\\d)(?=(\\d{3})+$)", " ");
+        } else {
+            displayTitle = title;
+        }
         verifiedMethods=new org.json.JSONArray();
         if(officialBotDemo){
             org.json.JSONArray methods=evidence.getJSONArray("methods");
