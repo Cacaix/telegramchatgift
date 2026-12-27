@@ -387,10 +387,12 @@ public class NativeRenderTest {
         return cell;
     }
 
-    static MessageObject giftMessage(StudioPlan.Row row, RecordingGiftInput imported) {
+    static MessageObject giftMessage(StudioPlan plan, StudioPlan.Row row, RecordingGiftInput imported) {
         Scene spec = new Scene("","","","","",imported.title,imported.center,
                                imported.patternColor,imported.collectible);
-        return giftMessage(spec, row.localId(), imported, row);
+        MessageObject message = giftMessage(spec, row.localId(), imported, row);
+        message.messageText = row.outgoing() ? plan.selfName : plan.otherName;
+        return message;
     }
 
     private static MessageObject giftMessage(Scene scene, int index, RecordingGiftInput imported, StudioPlan.Row row) {
@@ -470,10 +472,6 @@ public class NativeRenderTest {
             service.action = action;
         }
         var msg = new MessageObject(0, service, false, false);
-        if (row != null) {
-            java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat("HH:mm", Locale.ROOT);
-            msg.messageText = "Подарок · " + clock.format(new java.util.Date(row.date() * 1000L));
-        }
         if (!scene.collectible) assertEquals(MessageObject.TYPE_GIFT_STARS, msg.type);
         return msg;
     }

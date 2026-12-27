@@ -631,9 +631,63 @@ function chatItem(e, i) {
   if (e.caption) card.append(el("span", "", e.caption));
   if (!e.caption && g.kind === "regular") card.append(el("span", "", giftName(g)));
   card.append(el("span", "view-gift", "Смотреть"));
-  b.append(el("span", "service", "Подарок · " + e.chatTime), card);
+  b.append(el("span", "service", actor(e.senderId).name), card);
   return b;
 }
+// The preview follows the media clock. Seeking, pausing and replaying never
+// leave an independent particle timer running behind the editor.
+const confetti = $("#confetti");
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const paperColors = ["#2cbce8", "#9e04d0", "#fecb02", "#fd2357", "#278cfe", "#59b86c"];
+function drawConfetti(ms, count) {
+  let ctx;
+  const { width, height } = confetti;
+  if (!reduceMotion.matches) {
+    for (let i = count - 1; i >= 0; i--) {
+      const row = draft.events[i];
+      const age = (ms - row.atMs) / 1000;
+      if (age >= 3.2) break;
+      if (row.kind !== "gift") continue;
+      if (!ctx) {
+        ctx = confetti.getContext("2d");
+        if (!ctx) break;
+        ctx.clearRect(0, 0, width, height);
+      }
+      // A repeatable set of trajectories per gift, including overlapping bursts.
+      let seed = (i + 1) * 3571;
+      const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+      for (let j = 0; j < 90; j++) {
+        const falling = j >= 60;
+        const t = age - (falling ? 0.65 + random() * 0.5 : 0);
+        const v = 135 + random() * 470;
+        const side = j % 2 === 0 ? 1 : -1;
+        const angle = random() * Math.PI * 2;
+        const travel = -12 + (v * (1 - Math.exp(-1.35 * t))) / 1.35;
+        const x =
+          (falling ? random() * width : side === 1 ? travel : width - travel) + 18 * Math.sin(t * 5 + angle);
+        const y = falling
+          ? -random() * 520 + 160 * t + 410 * t * t
+          : 40 + random() * 785 - (420 + random() * 470) * t + 650 * t * t;
+        const size = 4 + random() * 3;
+        const color = paperColors[Math.floor(random() * paperColors.length)];
+        if (t < 0 || y < -12 || y > height + 12) continue;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle + side * t * 7);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        if (j % 2) ctx.rect(-size * 1.35, -3, size * 2.7, 6);
+        else ctx.arc(0, 0, size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+  confetti.hidden = !ctx;
+}
+reduceMotion.addEventListener("change", () => {
+  if (draft) drawConfetti(clock, draft.events.filter((e) => e.atMs <= clock).length);
+});
 function seek(ms, reset = false) {
   clock = ms;
   const messages = $("#messages");
@@ -651,6 +705,7 @@ function seek(ms, reset = false) {
     changed = true;
   }
   if (changed) messages.scrollTop = messages.scrollHeight;
+  drawConfetti(ms, count);
   $("#seek").value = ms;
   $("#seek").style.setProperty("--pos", (ms * 100) / draft.output.durationMs + "%");
   $("#current").textContent = stamp(ms);

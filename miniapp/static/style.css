@@ -637,6 +637,18 @@ h2 {
   scrollbar-width: thin;
   scrollbar-color: #ffffff30 transparent;
 }
+#confetti {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.service {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 #messages > :first-child {
   margin-top: auto;
 }

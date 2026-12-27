@@ -127,6 +127,41 @@ class MiniAppLive(unittest.TestCase):
                     all(abs(a - b) < 18 for a, b in zip(rgb, (30, 214, 127), strict=True)),
                     f"Profile photo changed at frame {i}: {rgb}",
                 )
+            # Sample the wallpaper beside the cards, away from the avatar and the gifts
+            # themselves. Native confetti uses random positions, so compare colour counts.
+            margin = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-i",
+                    "pipe:0",
+                    "-vf",
+                    "select='eq(n,15)+eq(n,32)+eq(n,153)',crop=112:880:0:180",
+                    "-vsync",
+                    "0",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ],
+                input=data,
+                capture_output=True,
+                timeout=90,
+                check=True,
+            ).stdout
+            size = 112 * 880 * 3
+            self.assertEqual(len(margin), 3 * size)
+            counts = []
+            for start in range(0, len(margin), size):
+                frame = margin[start : start + size]
+                colors = zip(frame[::3], frame[1::3], frame[2::3], strict=True)
+                counts.append(sum(max(rgb) > 160 and max(rgb) - min(rgb) > 100 for rgb in colors))
+            before, regular, collectible = counts
+            self.assertLess(before, 30)
+            self.assertGreater(regular, 80)
+            self.assertGreater(collectible, 80)
             print(f"firstBytesMs={first:.0f} bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}")
         finally:
             for _, path in self.gateway.downloads.items.values():

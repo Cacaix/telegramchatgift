@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Looper;
 import android.view.View;
@@ -29,6 +30,7 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.ChatActivityEnterView;
+import org.telegram.ui.Components.FireworksOverlay;
 import org.telegram.ui.Components.HintsController;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.recyclerview.ChatListItemAnimator;
@@ -56,6 +58,7 @@ final class ChatActivityCapture {
     private final ChatActivity.ChatActivityFragmentView screen;
     private final RecyclerListView list;
     private final ChatActivityEnterView composer;
+    private final FireworksOverlay fireworks;
     private final KeyboardLayerInput keyboard;
     private final Path output;
     private final Bitmap pixels = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
@@ -158,6 +161,7 @@ final class ChatActivityCapture {
                 || !screen.isAttachedToWindow())
             throw new IllegalStateException("Missing attached Telegram chat");
         chat.openedInstantly();
+        fireworks = findFireworks();
         list = chat.getChatListView();
         if (!(list.getAdapter() instanceof ChatActivity.ChatActivityAdapter))
             throw new IllegalStateException("Wrong chat adapter");
@@ -221,6 +225,25 @@ final class ChatActivityCapture {
             throw new IllegalStateException("Invalid initial chat layout");
     }
 
+    private FireworksOverlay findFireworks() {
+        for (int i = 0; i < screen.getChildCount(); i++) {
+            if (screen.getChildAt(i) instanceof FireworksOverlay overlay) return overlay;
+        }
+        throw new IllegalStateException("Missing ChatActivity fireworks overlay");
+    }
+
+    private void celebrateGift() {
+        // Keep confetti within the conversation, away from the verified header and composer.
+        fireworks.getLocationInWindow(coordinates);
+        int y = coordinates[1] - origin[1];
+        int top = Math.max(SYSTEM_BAR + AndroidUtilities.dp(56), chat.getActionBar().getBottom());
+        fireworks.setClipBounds(new Rect(0, top - y, fireworks.getWidth(),
+                composerBottom - composer.getHeight() - y));
+        // ChatActivity.startFireworks() ignores new requests during an existing burst.
+        // The native overlay itself supports another burst while older particles fall.
+        fireworks.start();
+    }
+
     private void layout() {
         View root = nav.getView();
         root.measure(
@@ -267,7 +290,7 @@ final class ChatActivityCapture {
                 material == null
                         ? NativeRenderTest.message(
                                 row.text(), row.outgoing(), row.localId(), row.date())
-                        : NativeRenderTest.giftMessage(row, material);
+                        : NativeRenderTest.giftMessage(plan, row, material);
         ArrayList<MessageObject> incoming = new ArrayList<>();
         incoming.add(message);
         // Deliver to this fragment only. Telegram handles its date separator,
@@ -289,6 +312,7 @@ final class ChatActivityCapture {
                 && material != null
                 && action.getMessageObject() == message) {
             NativeRenderTest.bindGift(plan, row, action, material);
+            celebrateGift();
         } else if (!(cell instanceof ChatMessageCell bubble)
                 || material != null
                 || bubble.getMessageObject() != message) {
