@@ -1,0 +1,50 @@
+name: telegramchat
+x-studio: &studio
+  image: telegramchat-miniapp:server-v1
+  pull_policy: never
+  restart: unless-stopped
+  env_file: .env
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  logging:
+    driver: json-file
+    options:
+      max-size: "2m"
+      max-file: "2"
+
+services:
+  miniapp:
+    <<: *studio
+    # nginx and the SSH reverse forward both listen on host loopback only.
+    network_mode: host
+    mem_limit: 176m
+    cpus: 0.65
+    environment:
+      MINIAPP_BIND: 127.0.0.1
+      STUDIO_API: http://127.0.0.1:18446
+      STUDIO_GIFTS: /opt/gifts
+      MINIAPP_GIFT_INDEX: /opt/catalog.json
+      MINIAPP_VIDEO_MIB: "64"
+      MINIAPP_CACHE_MIB: "64"
+    volumes:
+      - ./gifts:/opt/gifts:ro
+      - ./catalog.json:/opt/catalog.json:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=132m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request, urllib.parse; req = urllib.request.Request('http://127.0.0.1:8081/', headers={'Host': urllib.parse.urlsplit(os.environ['MINIAPP_URL']).netloc}); assert urllib.request.urlopen(req,timeout=3).status == 200"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+  bot:
+    <<: *studio
+    profiles: [bot]
+    mem_limit: 48m
+    cpus: 0.25
+    entrypoint: ["python", "-m", "miniapp.bot"]
+    depends_on:
+      miniapp:
+        condition: service_healthy

@@ -112,7 +112,7 @@ const errorText = {
   OPEN_IN_TELEGRAM: "Откройте студию заново через меню бота в Telegram.",
   ACCESS_DENIED: "Этот аккаунт не имеет доступа к студии.",
   WORKER_BUSY: "Сейчас создаётся другое видео. Повторите через несколько секунд.",
-  NOT_READY: "Нет связи с рендерером. Проверьте запуск контейнера API.",
+  NOT_READY: "Рендерер временно недоступен. Черновик останется на устройстве. Повторите попытку позже.",
   WARMING_UP: "Рендерер ещё запускается. Попробуйте через несколько секунд.",
   LAYOUT_OVERFLOW: "Сообщение не помещается на экране. Сократите текст.",
   ASSET_MISSING: "Одного из подарков больше нет в каталоге. Выберите другой.",
@@ -141,7 +141,7 @@ function artwork(ref, mode = "still") {
   if (!sources.has(ref)) {
     sources.set(
       ref,
-      request("/app/gifts/" + ref)
+      request("./app/gifts/" + ref)
         .then((r) => r.json())
         .catch(() => {
           sources.delete(ref);
@@ -446,7 +446,7 @@ function shelf() {
 }
 const patterns = new Map();
 async function patternImage(ref) {
-  const data = await (await request("/app/patterns/" + ref)).json();
+  const data = await (await request("./app/patterns/" + ref)).json();
   const tile = el("div");
   const item = lottie.loadAnimation({
     container: tile,
@@ -865,7 +865,7 @@ async function renderVideo() {
     button("Отменить", "secondary", dismiss),
   );
   try {
-    const response = await request("/app/render", {
+    const response = await request("./app/render", {
       method: "POST",
       body: JSON.stringify(draft),
       signal: controller.signal,
@@ -1018,7 +1018,7 @@ async function start() {
     if (tg.isVersionAtLeast("6.9")) tg.setHeaderColor("#101319");
   }
   try {
-    const data = await (await request("/app/catalog")).json();
+    const data = await (await request("./app/catalog")).json();
     gifts = new Map(data.gifts.map((item) => [item.asset, item]));
     storeKey = "chat-studio.v1." + data.user;
     draft = example();

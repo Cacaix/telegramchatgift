@@ -29,7 +29,10 @@ FILES = {
 }
 ASSET = re.compile(r"[a-z][a-z0-9_-]{0,63}@[1-9][0-9]{0,63}")
 DOWNLOAD = re.compile(r"/downloads/([a-f0-9]{48})\.mp4")
-MAX_VIDEO = 96 * 1024 * 1024
+MAX_VIDEO = int(os.getenv("MINIAPP_VIDEO_MIB", "96")) * 1024 * 1024
+MAX_SAVED = int(os.getenv("MINIAPP_CACHE_MIB", "240")) * 1024 * 1024
+if not 0 < MAX_VIDEO <= MAX_SAVED:
+    raise ValueError("Invalid video and download cache limits")
 MAX_AGE = 3600
 
 
@@ -91,6 +94,13 @@ def public_origin(url):
     return "https://" + parts.netloc.lower()
 
 
+def public_prefix(value):
+    """External path stripped by the reverse proxy. Origin checks still use only scheme and host."""
+    if value and not re.fullmatch(r"/[a-z][a-z0-9_-]{0,62}", value):
+        raise ValueError("MINIAPP_PATH must be empty or a single path like /telegramchat")
+    return value
+
+
 class Downloads:
     """Short-lived capability URLs for Telegram's native download dialog."""
 
@@ -109,8 +119,7 @@ class Downloads:
         with self.lock:
             while (
                 len(self.items) >= 8
-                or sum(p.stat().st_size for _, p in self.items.values()) + path.stat().st_size
-                > 240 * 1024 * 1024
+                or sum(p.stat().st_size for _, p in self.items.values()) + path.stat().st_size > MAX_SAVED
             ):
                 _, old = self.items.pop(next(iter(self.items)))
                 old.unlink(missing_ok=True)
@@ -127,10 +136,17 @@ class Downloads:
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, api, catalog, token="", url="", allowed=()):
+    def __init__(self, address, api, catalog, token="", url="", allowed=(), prefix="", index=None):
         if bool(token) != bool(url) or (allowed and not token):
             raise ValueError("Set both MINIAPP_URL and MINIAPP_BOT_TOKEN for Telegram mode")
         self.origin = public_origin(url) if url else ""
+        self.public_url = self.origin + public_prefix(prefix)
+        self.index = None
+        if index:
+            snapshot = json.loads(Path(index).read_bytes())
+            if snapshot.get("purpose") != "private-demo" or not isinstance(snapshot.get("gifts"), list):
+                raise ValueError("Invalid private catalog snapshot")
+            self.index = snapshot["gifts"]
         self.token, self.allowed = token, set(allowed)
         self.catalog = Path(catalog)
         self.api = urlsplit(api)
@@ -156,6 +172,9 @@ class Gateway(ThreadingHTTPServer):
         return json.loads(path.read_bytes())
 
     def gifts(self):
+        # A separate renderer may be offline. Editing uses the same mounted catalog snapshot.
+        if self.index is not None:
+            return [dict(gift) for gift in self.index]
         conn = self.upstream()
         try:
             conn.request("GET", "/v1/gifts")
@@ -352,7 +371,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_header("X-Accel-Buffering", "no")
                         self.send_header("Connection", "close")
                         if saved:
-                            self.send_header("X-Download-URL", f"{self.server.origin}/downloads/{key}.mp4")
+                            self.send_header(
+                                "X-Download-URL", f"{self.server.public_url}/downloads/{key}.mp4"
+                            )
                         self.end_headers()
                         started = True
                     self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
@@ -383,6 +404,8 @@ def main():
         os.getenv("MINIAPP_BOT_TOKEN", "").strip(),
         os.getenv("MINIAPP_URL", "").strip(),
         allowed,
+        prefix=os.getenv("MINIAPP_PATH", ""),
+        index=os.getenv("MINIAPP_GIFT_INDEX"),
     ) as server:
         print("Mini App ready:", "Telegram" if server.token else "localhost only")
         server.serve_forever()

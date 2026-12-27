@@ -110,6 +110,36 @@ class MiniAppTests(unittest.TestCase):
         self.addCleanup(response.close)
         return response
 
+    def test_server_prefix_and_catalog_work_without_a_renderer(self):
+        index = self.root / "catalog.json"
+        index.write_text(
+            json.dumps({"purpose": "private-demo", "gifts": [{"asset": "star@1", "kind": "regular"}]})
+        )
+        self.gateway = self.enterContext(
+            serve(
+                Gateway(
+                    ("127.0.0.1", 0),
+                    f"http://127.0.0.1:{self.api.server_port}",
+                    self.root,
+                    TOKEN,
+                    SITE,
+                    [25],
+                    prefix="/telegramchat",
+                    index=index,
+                )
+            )
+        )
+        with patch.object(self.gateway, "upstream", side_effect=AssertionError("Renderer contacted")):
+            doc = json.loads(self.request("/app/catalog").read())
+            self.assertEqual(doc["gifts"][0]["asset"], "star@1")
+            self.assertIn(b'src="./app.js"', self.request("/", auth=False).read())
+        response = self.request("/app/render", b"ok", Origin=SITE)
+        self.assertEqual(response.read(), b"ftypmdat")
+        self.assertTrue(response.getheader("X-Download-URL").startswith(SITE + "/telegramchat/downloads/"))
+        for bad in ("//other", "/..", "/a?b", "/a#b", "/a/b"):
+            with self.assertRaises(ValueError):
+                Gateway(("127.0.0.1", 0), "http://localhost", self.root, TOKEN, SITE, prefix=bad)
+
     def test_signed_launch_age_duplicate_and_wrong_bot(self):
         now = int(time.time())
         self.assertEqual(verify_init(signed(), TOKEN, now), 25)
@@ -143,12 +173,21 @@ class MiniAppTests(unittest.TestCase):
         self.assertIsNone(launch(dict(msg, text="anything"), SITE, set()))
         self.assertIsNone(launch(dict(msg, chat={"type": "group"}), SITE, set()))
         with patch.dict(
-            "os.environ", {"MINIAPP_URL": SITE, "MINIAPP_BOT_TOKEN": TOKEN, "MINIAPP_USERS": ""}
+            "os.environ",
+            {
+                "MINIAPP_URL": SITE,
+                "MINIAPP_PATH": "/telegramchat",
+                "MINIAPP_BOT_TOKEN": TOKEN,
+                "MINIAPP_USERS": "",
+            },
         ):
             with patch("sys.argv", ["bot", "--menu-only"]), patch("miniapp.bot.call") as call:
                 main()
                 self.assertEqual(call.call_count, 1)
                 self.assertEqual(call.call_args.args[1], "setChatMenuButton")
+                self.assertEqual(
+                    call.call_args.args[2]["menu_button"]["web_app"]["url"], SITE + "/telegramchat/"
+                )
             with patch("sys.argv", ["bot"]), patch("miniapp.bot.call", return_value={"url": SITE}) as call:
                 with self.assertRaises(SystemExit):
                     main()

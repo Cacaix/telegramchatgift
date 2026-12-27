@@ -7,7 +7,7 @@ import time
 import urllib.error
 import urllib.request
 
-from miniapp.server import public_origin
+from miniapp.server import public_origin, public_prefix
 
 
 def launch(message, url, allowed):
@@ -45,7 +45,8 @@ def main():
     parser.add_argument("--menu-only", action="store_true", help="Only set the default menu button")
     args = parser.parse_args()
     token = os.environ.get("MINIAPP_BOT_TOKEN", "").strip()
-    url = public_origin(os.environ.get("MINIAPP_URL", "").strip()) + "/"
+    origin = public_origin(os.environ.get("MINIAPP_URL", "").strip())
+    url = origin + public_prefix(os.getenv("MINIAPP_PATH", "")) + "/"
     if not token:
         parser.error("Provide MINIAPP_BOT_TOKEN")
     allowed = {int(x) for x in os.getenv("MINIAPP_USERS", "").split(",") if x.strip()}

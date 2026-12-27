@@ -20,6 +20,8 @@ docker compose up -d --build --wait --wait-timeout 120 api miniapp
 
 Черновик хранится в `localStorage` на текущем устройстве отдельно для каждого проверенного ID Telegram. При очистке данных браузера черновик исчезнет. Меню «…» позволяет сохранить или загрузить JSON. Редактор поддерживает `scene.v1` с двумя участниками, `purpose=private-demo`, `keyboard.mode=off`, 24 или 30 кадрами/с. Для сценариев с записанной клавиатурой используйте [HTTP API](http-api.md). Пример для импорта — [gifts.scene.json](examples/gifts.scene.json).
 
+Для небольшого сервера доступен [отдельный профиль Docker](../deploy/server/README.md). Он размещает бота, редактор и каталог по постоянному пути `/telegramchat/`. Тяжёлый рендерер можно оставить на другой машине.
+
 ## Подключение бота
 
 Для запуска в клиенте Telegram нужен [публичный HTTPS-адрес Mini App](https://core.telegram.org/bots/api#webappinfo). Локальный адрес на телефоне указывает на сам телефон.

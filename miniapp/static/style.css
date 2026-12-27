@@ -1,13 +1,13 @@
 @font-face {
   font-family: Inter;
-  src: url(/latin.woff2) format("woff2");
+  src: url(./latin.woff2) format("woff2");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
   font-family: Inter;
-  src: url(/cyrillic.woff2) format("woff2");
+  src: url(./cyrillic.woff2) format("woff2");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
@@ -521,7 +521,7 @@ h2 {
   position: absolute;
   inset: 0;
   background: #6c96b3;
-  mask: url(/wallpaper.svg) center/510px auto;
+  mask: url(./wallpaper.svg) center/510px auto;
   opacity: 0.18;
   z-index: -1;
 }
