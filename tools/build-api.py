@@ -25,6 +25,7 @@ def package(host, context):
         ("tools/requirements.txt", "requirements.txt"),
         ("docs/contracts/scene.v1.schema.json", "docs/contracts/scene.v1.schema.json"),
         ("studio", "studio"),
+        ("telegram-gift-importer/gift_importer/media.py", "gift_importer/media.py"),
     ]:
         copy(REPO / src, context / dst)
     root = context / "runtime"

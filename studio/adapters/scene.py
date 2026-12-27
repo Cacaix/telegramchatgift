@@ -55,9 +55,12 @@ def decode_scene(raw: bytes) -> dict:
                             path.append(next(k for k in inner.validator_value if k not in inner.instance))
             elif path and path[0] == "events":
                 field = "text" if error.instance.get("kind") == "message" else "asset"
-                path.append(
-                    field if field not in error.instance else ("asset" if field == "text" else "text")
-                )
+                if field == "text" and "caption" in error.instance:
+                    path.append("caption")
+                else:
+                    path.append(
+                        field if field not in error.instance else ("asset" if field == "text" else "text")
+                    )
         reason = {
             "required": "Пропущено обязательное поле.",
             "additionalProperties": "Неизвестное поле.",

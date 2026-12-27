@@ -82,10 +82,11 @@
           "atMs": { "$ref": "#/$defs/time" },
           "chatTime": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "maxLength": 5 },
           "text": { "$ref": "#/$defs/text" },
-          "asset": { "$ref": "#/$defs/asset" }
+          "asset": { "$ref": "#/$defs/asset" },
+          "caption": { "type": "string", "pattern": "\\S", "maxLength": 128 }
         },
         "oneOf": [
-          { "properties": { "kind": { "const": "message" }, "text": true, "asset": false }, "required": ["text"] },
+          { "properties": { "kind": { "const": "message" }, "text": true, "asset": false, "caption": false }, "required": ["text"] },
           { "properties": { "kind": { "const": "gift" }, "asset": true, "text": false }, "required": ["asset"] }
         ]
       }

@@ -23,7 +23,7 @@ import org.telegram.ui.Components.RLottieNative;
 /** A sealed, local input for the Android adapter. No catalog lookup or timing policy here. */
 final class StudioPlan {
     record Row(String id, int localId, long at, int firstFrame, boolean outgoing,
-               int date, String text, String asset) {}
+               int date, String text, String asset, String caption) {}
     record Draft(long at, String text) {}
 
     final List<Row> rows = new ArrayList<>();
@@ -116,7 +116,7 @@ final class StudioPlan {
             require(e.getInt("localRowId") == i+1 && (at*fps+999)/1000 == first && first < frameCount
                 && (i == 0 || at >= rows.get(i-1).at()+250), "Invalid row ordering");
             rows.add(new Row(e.getString("id"), i+1, at, first, e.getString("senderId").equals(self),
-                timestamp, e.optString("text", ""), e.optString("asset", "")));
+                timestamp, e.optString("text", ""), e.optString("asset", ""), e.optString("caption", "")));
         }
         require(!rows.isEmpty(), "Empty plan");
     }

@@ -407,6 +407,11 @@ public class NativeRenderTest {
         service.dialog_id = OTHER;
         service.flags = 259;
 
+        TLRPC.TL_textWithEntities caption = null;
+        if (row != null && !row.caption().isEmpty()) {
+            caption = new TLRPC.TL_textWithEntities();
+            caption.text = row.caption();
+        }
         if (scene.collectible) {
             var gift = new TL_stars.TL_starGiftUnique();
             gift.id = 900 + index;
@@ -441,6 +446,10 @@ public class NativeRenderTest {
             }
             gift.attributes.add(backdrop);
             var action = new TLRPC.TL_messageActionStarGiftUnique();
+            if (caption != null) {
+                action.flags |= 1 << 18;
+                action.message = caption;
+            }
             action.gift = gift;
             action.from_id = peer(service.out ? SELF : OTHER);
             service.action = action;
@@ -450,6 +459,10 @@ public class NativeRenderTest {
             gift.stars = row != null || imported!=null&&imported.externalDemo ? imported.catalogStars : 15 + index * 5;
             gift.title = imported!=null&&imported.externalDemo?scene.object+" · ДЕМО":scene.object;
             var action = new TLRPC.TL_messageActionStarGift();
+            if (caption != null) {
+                action.flags |= 1 << 1;
+                action.message = caption;
+            }
             action.gift = gift;
             action.from_id = peer(service.out ? SELF : OTHER);
             service.action = action;

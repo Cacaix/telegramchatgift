@@ -1,0 +1,128 @@
+"""Opt-in checks against a Docker instance with the local starter catalog installed."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import subprocess as sp
+import unittest
+from pathlib import Path
+
+from studio.adapters.materials import collectible_catalog, regular_catalog
+from studio.wire import canonical
+
+from .test_staging import example
+
+
+class GiftAcceptance(unittest.TestCase):
+    def call(self, scene=None, status=200):
+        link = http.client.HTTPConnection(
+            "127.0.0.1", int(os.getenv("STUDIO_TEST_PORT", "8080")), timeout=300
+        )
+        self.addCleanup(link.close)
+        if scene is None:
+            link.request("GET", "/v1/gifts")
+        else:
+            link.request("POST", "/v1/render", canonical(scene), {"Content-Type": "application/json"})
+        with link.getresponse() as response:
+            self.assertEqual(response.status, status)
+            if status == 200 and scene is not None:
+                self.assertEqual(response.getheader("Content-Type"), "video/mp4")
+                self.assertTrue(response.chunked)
+            return response.read()
+
+    def test_catalog_lists_only_available_visuals(self):
+        index = json.loads(self.call())
+        self.assertEqual(index["purpose"], "private-demo")
+        gifts = {item["asset"]: item for item in index["gifts"]}
+        for row in regular_catalog().values():
+            item = gifts[row["name"].lower().replace(" ", "-") + "@1"]
+            self.assertEqual((item["kind"], item["stars"]), ("regular", row["stars"]))
+        for row in collectible_catalog().values():
+            item = gifts[row["ref"]]
+            self.assertEqual(item["kind"], "collectible")
+            for key, value in row["attributes"].items():
+                self.assertEqual(item[key], value)
+        for item in gifts.values():
+            self.assertLessEqual(
+                set(item), {"kind", "asset", "title", "source", "model", "backdrop", "pattern", "stars"}
+            )
+
+    def test_missing_and_public_use_have_no_fallback(self):
+        doc = example("gifts")
+        doc["purpose"] = "public-demo"
+        self.assertEqual(json.loads(self.call(doc, 400))["code"], "USAGE_DENIED")
+        doc["purpose"] = "private-demo"
+        doc["events"][1]["asset"] = "not-in-the-catalog@99"
+        self.assertEqual(json.loads(self.call(doc, 400))["code"], "ASSET_MISSING")
+
+    def test_all_starter_gifts_in_one_chat(self):
+        refs = {item["ref"] for item in collectible_catalog().values()}
+        refs.update(item["name"].lower().replace(" ", "-") + "@1" for item in regular_catalog().values())
+        doc = example("gifts")
+        doc["output"].update(fps=24, durationMs=len(refs) * 2500)
+        doc["events"] = []
+        captions = {
+            "birthday-cake@1": "С днём рождения!",
+            "bouquet-of-flowers@1": "Твои любимые цветы",
+            "champagne-bottle@1": "За встречу!",
+            "diamond-ring@1": "Для тебя",
+            "gem@1": "Пусть всё получится!",
+            "gift-box@1": "Угадай, что внутри?",
+            "love-heart@1": "С любовью!",
+            "red-rose@1": "С добрым утром!",
+            "teddy-bear@1": "Обнимаю!",
+            "trophy@1": "С победой!",
+            "heart-locket-valentine@1": "На память",
+        }
+        for i, ref in enumerate(sorted(refs)):
+            event = dict(
+                id=f"gift{i}",
+                kind="gift",
+                asset=ref,
+                atMs=i * 2500,
+                senderId="sasha" if i % 2 else "mira",
+                chatTime=f"17:{i:02}",
+            )
+            if ref in captions:
+                event["caption"] = captions[ref]
+            doc["events"].append(event)
+        video = self.call(doc)
+        result = sp.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v",
+                "-show_entries",
+                "stream=nb_read_frames,width,height,codec_name",
+                "-of",
+                "json",
+                "pipe:0",
+            ],
+            input=video,
+            stdout=sp.PIPE,
+            check=True,
+            timeout=90,
+        )
+        (stream,) = json.loads(result.stdout)["streams"]
+        self.assertEqual(
+            stream,
+            {"nb_read_frames": str(len(refs) * 60), "width": 720, "height": 1600, "codec_name": "h264"},
+        )
+        if os.getenv("STUDIO_GIFT_OUTPUT"):
+            folder = Path(os.environ["STUDIO_GIFT_OUTPUT"])
+            folder.mkdir(parents=True, exist_ok=True)
+            with (folder / "gifts.mp4").open("xb") as target:
+                target.write(video)
+            with (folder / "gifts.scene.json").open("xb") as target:
+                target.write(json.dumps(doc, ensure_ascii=False, indent=2).encode())
+            print("MP4 SHA-256", hashlib.sha256(video).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

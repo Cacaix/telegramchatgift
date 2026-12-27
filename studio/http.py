@@ -15,10 +15,12 @@ from pathlib import Path
 from studio.adapters.catalog import LocalMedia
 from studio.adapters.demo import demo_materials
 from studio.adapters.live import runtime
+from studio.adapters.materials import read_material
 from studio.adapters.native import NativeHost, elapsed_ms
 from studio.adapters.scene import decode_scene, scene_schema
 from studio.errors import Problem
 from studio.media.application import Catalog
+from studio.media.domain import BOT, MIRROR, check
 from studio.staging.application import prepare
 
 MAX_BODY = 1024 * 1024
@@ -61,8 +63,42 @@ def warmup():
     }
 
 
+def load_gifts(media, root):
+    """Import only verified gift bundles. HTTP never exposes paths or source manifests."""
+    catalog = []
+    if root is None:
+        return catalog
+    for folder in sorted(root.iterdir()):
+        if folder.name.startswith("."):
+            continue
+        check(folder.is_dir() and not folder.is_symlink(), "Неверная папка подарка.")
+        material = read_material(folder / "manifest.json", folder.name)
+        record = material.revision
+        check(
+            record["source"] in (BOT, MIRROR)
+            and record["kind"] in ("regular", "collectible")
+            and record["purposes"] == ["private-demo"],
+            "Недопустимый источник подарка.",
+        )
+        media.publish(material)
+        info = record["metadata"]
+        item = {
+            "asset": record["ref"],
+            "kind": record["kind"],
+            "title": info["title"],
+            "source": record["source"],
+        }
+        if record["kind"] == "regular":
+            item["stars"] = info["stars"]
+        else:
+            item.update(model=info["model"], pattern=info["pattern"], backdrop=info["backdrop"]["name"])
+        catalog.append(item)
+    return catalog
+
+
 class Service:
-    def __init__(self, host, media):
+    def __init__(self, host, media, gifts=None):
+        self.gifts = load_gifts(media, gifts)
         self.host = host
         self.media = media
         self.catalog = Catalog(media)
@@ -136,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
         service = self.server.service
         if self.path == "/healthz":
             self._json(200, {"alive": True})
+        elif self.path == "/v1/gifts":
+            self._json(200, {"purpose": "private-demo", "gifts": service.gifts})
         elif self.path == "/v1/scene.schema.json":
             self._json(200, scene_schema())
         elif self.path == "/readyz":
@@ -220,7 +258,9 @@ def main():
         media = LocalMedia(Path(directory))
         for item in demo_materials(host.root):
             media.publish(item)
-        service = Service(host, media)
+        gifts = os.getenv("STUDIO_GIFTS")
+        service = Service(host, media, Path(gifts) if gifts else None)
+        LOG.info("loaded %d catalog gifts", len(service.gifts))
         with ThreadingHTTPServer((os.getenv("STUDIO_BIND", "127.0.0.1"), 8080), Handler) as server:
             server.service = service
             thread = threading.Thread(target=service.supervise, daemon=True)

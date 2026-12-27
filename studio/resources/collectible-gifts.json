@@ -1,0 +1,59 @@
+[
+  {
+    "ref": "diamond-ring-silver@1",
+    "link": "https://t.me/nft/DiamondRing-1",
+    "attributes": {
+      "backdrop": "Strawberry",
+      "model": "Silver Star",
+      "pattern": "Greek Sun",
+      "title": "Diamond Ring"
+    },
+    "colors": {
+      "center_color": 14519919,
+      "edge_color": 12016224,
+      "name": "Strawberry",
+      "pattern_color": 11078668,
+      "text_color": 16765907
+    },
+    "animation": "ff599d3cddec44af450210bdf15e78c381e118ea244d86dcceeb81476cf0ab40",
+    "pattern": "cf585ad4ffdba3e0c4a257e9c40f568cbdbe66df9065f088474d19ef952063f5"
+  },
+  {
+    "ref": "heart-locket-valentine@1",
+    "link": "https://t.me/nft/HeartLocket-1",
+    "attributes": {
+      "backdrop": "Fire Engine",
+      "model": "Valentine",
+      "pattern": "Starflower",
+      "title": "Heart Locket"
+    },
+    "colors": {
+      "center_color": 15753039,
+      "edge_color": 12859721,
+      "name": "Fire Engine",
+      "pattern_color": 6881289,
+      "text_color": 16758694
+    },
+    "animation": "9a99606721ebed8d5e95c4f7c81e76a3a31b29408c66d371e071a26a827e563e",
+    "pattern": "843f250bc55ddfb2c1de2f48ae8b2f171bd5413ec9f10cce61d46c0b7aa5a523"
+  },
+  {
+    "ref": "precious-peach-bumblebee@1",
+    "link": "https://t.me/nft/PreciousPeach-1",
+    "attributes": {
+      "backdrop": "French Blue",
+      "model": "Bumblebee",
+      "pattern": "Bull of Heaven",
+      "title": "Precious Peach"
+    },
+    "colors": {
+      "center_color": 6069188,
+      "edge_color": 3634074,
+      "name": "French Blue",
+      "pattern_color": 473948,
+      "text_color": 12706809
+    },
+    "animation": "be9528d9c7b6ddf10e8eae860f55276bed8dcc556bc9695f7c3d5abc6c6d740f",
+    "pattern": "6b0251862db389a71eae10f6d160d1e6b14b1cc7aca9d4efa9e55b36e3be28f3"
+  }
+]

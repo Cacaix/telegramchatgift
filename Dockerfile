@@ -14,6 +14,7 @@ WORKDIR /app
 COPY --chown=10001:10001 runtime/ /opt/telegram/
 COPY --chown=10001:10001 classes/ /opt/telegram/.toolchain/studio-classes/
 COPY docs/ docs/
+COPY gift_importer/ gift_importer/
 COPY studio/ studio/
 USER 10001:10001
 EXPOSE 8080

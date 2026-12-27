@@ -13,6 +13,15 @@ curl.exe --fail --remove-on-error -H "Content-Type: application/json" --data-bin
 
 Сервис прогревает JVM и открывает чистый `ChatActivity` для каждого запроса. Ответ содержит фрагментированный MP4. Успех подтверждает корректное завершение HTTP-потока. [Контракт, ошибки и замеры](docs/http-api.md).
 
+### Подарки Telegram
+
+[Установите каталог](docs/gifts.md) командой `python -m studio.gifts --starter` в подготовленном Linux или WSL. Если контейнер уже работает, выполните `docker compose restart api` и дождитесь готовности. В наборе 10 обычных и 3 коллекционных подарка. Проверить список и снять [сцену с сердцем и кольцом](docs/examples/gifts.scene.json) можно из PowerShell.
+
+```powershell
+curl.exe --fail http://127.0.0.1:8080/v1/gifts
+curl.exe --fail --remove-on-error -H "Content-Type: application/json" --data-binary "@docs/examples/gifts.scene.json" http://127.0.0.1:8080/v1/render -o gifts.mp4
+```
+
 ## Локальный CLI
 
 В подготовленном рабочем каталоге на Windows откройте PowerShell. Команды выполняются из корня проекта через Ubuntu 24.04 в WSL.

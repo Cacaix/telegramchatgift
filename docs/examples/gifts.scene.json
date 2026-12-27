@@ -1,0 +1,20 @@
+{
+  "schema": "scene.v1",
+  "id": "ring-and-heart",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "participants": [
+    { "id": "sasha", "name": "Саша" },
+    { "id": "mira", "name": "Мира" }
+  ],
+  "selfId": "sasha",
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 30, "durationMs": 9000 },
+  "keyboard": { "mode": "off" },
+  "events": [
+    { "id": "greeting", "kind": "message", "senderId": "mira", "atMs": 100, "chatTime": "19:00", "text": "С праздником!" },
+    { "id": "heart", "kind": "gift", "senderId": "mira", "atMs": 750, "chatTime": "19:00", "asset": "love-heart@1", "caption": "Для тебя, с любовью!" },
+    { "id": "reply", "kind": "message", "senderId": "sasha", "atMs": 3900, "chatTime": "19:01", "text": "У меня тоже есть сюрприз" },
+    { "id": "ring", "kind": "gift", "senderId": "sasha", "atMs": 4800, "chatTime": "19:01", "asset": "diamond-ring-silver@1" },
+    { "id": "thanks", "kind": "message", "senderId": "mira", "atMs": 8250, "chatTime": "19:02", "text": "Какая красота!" }
+  ]
+}

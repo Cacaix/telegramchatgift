@@ -9,6 +9,7 @@ from studio.errors import Problem
 
 ASSET_REF = re.compile(r"[a-z][a-z0-9_-]{0,63}@[1-9][0-9]{0,63}")
 BOT = "telegram-bot-api-readonly"
+MIRROR = "public-third-party-mirror-private-demo"
 DEMO = "synthetic-fixture"
 MAX_TGS = 262_144
 MAX_LOTTIE = 4_194_304

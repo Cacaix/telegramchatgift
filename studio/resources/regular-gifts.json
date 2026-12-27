@@ -1,0 +1,12 @@
+[
+  {"id":"5170145012310081615","name":"Love Heart","stars":15,"sha256":"333ffd5b09fb2b34b885d6ba60e96727f958bc86185a17ca0439ae5700d3b9ea"},
+  {"id":"5170233102089322756","name":"Teddy Bear","stars":15,"sha256":"6dda81db259910dbd3e317ff8d6e86c89b99b9e3c6739b61b51d5bb386fc1b80"},
+  {"id":"5170250947678437525","name":"Gift Box","stars":25,"sha256":"e856922c4b12b1382283d310ea6dc7162167e80d94b9a459f292cb59731fd373"},
+  {"id":"5168103777563050263","name":"Red Rose","stars":25,"sha256":"97d1ce2339c1fe746f1edaaf8a299faddd9f8941bb25cfcafb56779b896e3ff1"},
+  {"id":"5170144170496491616","name":"Birthday Cake","stars":50,"sha256":"8717316d3ecd0e57adedc7a38bd19fabd81deb834b6ec3c2fbd0e84dbddf7968"},
+  {"id":"5170314324215857265","name":"Bouquet of Flowers","stars":50,"sha256":"721aa36d79566a0dfe0b40a9eafd2d32720701966f1342423515435f5bb3f6a6"},
+  {"id":"6028601630662853006","name":"Champagne Bottle","stars":50,"sha256":"310b2be0ce8de5d514db2b2a38b68575daf9b41df9de3d0c9f9be359bbc87000"},
+  {"id":"5168043875654172773","name":"Trophy","stars":100,"sha256":"d505f25db04ef9a62f9ea7b9702641d7de11a855b5c4bea37250d6706285dafd"},
+  {"id":"5170690322832818290","name":"Diamond Ring","stars":100,"sha256":"55ddfb86d3df3c9b64af432ef3192e673a33aa5c098bb30a2125a69d41a78a32"},
+  {"id":"5170521118301225164","name":"Gem","stars":100,"sha256":"9b7ded3bd70ec639eff765bf5f30ea72e2fb2caa38f2d67ef7eaaff213eba255"}
+]

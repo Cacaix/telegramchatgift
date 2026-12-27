@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 import re
 import zlib
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from studio.media.domain import (
     MAX_FILE,
     MAX_LOTTIE,
     MAX_TGS,
+    MIRROR,
     bot_limits,
     check,
     check_bursts,
@@ -71,6 +73,77 @@ def _image(data: bytes, geometry=None):
         else:
             check(im.format in ("PNG", "WEBP") and max(im.size) <= 1024, "Неверный формат узора.")
             im.load()
+
+
+def regular_catalog():
+    path = Path(__file__).resolve().parents[1] / "resources/regular-gifts.json"
+    return {entry["id"]: entry for entry in json.loads(path.read_bytes())}
+
+
+def collectible_catalog():
+    path = Path(__file__).resolve().parents[1] / "resources/collectible-gifts.json"
+    return {entry["link"]: entry for entry in json.loads(path.read_bytes())}
+
+
+def _public_gift(m, evidence, kind):
+    check(
+        m.get("private_demo_only") is True
+        and m.get("commercial_rights_claimed") is False
+        and not m.get("test_only")
+        and evidence.get("live_authenticated_api_used") is False
+        and "No rights claimed" in evidence.get("rights_caveat", ""),
+        "Материалы открытого каталога доступны только в частных сценах.",
+        "USAGE_DENIED",
+    )
+    if kind == "regular":
+        gift_id = evidence.get("catalog_gift_id")
+        item = regular_catalog().get(gift_id)
+        check(
+            item
+            and item["name"] == m["title"]
+            and item["stars"] == m["stars"]
+            and item["sha256"] == m["animation"]["sha256"]
+            and m["animation"]["catalog_asset_url"] == f"https://api.changes.tg/original/{gift_id}.tgs",
+            "Анимация, название или цена отличаются от проверенного каталога.",
+            "ASSET_CORRUPT",
+        )
+    else:
+        reference = evidence["public_reference"]
+        pinned = collectible_catalog().get(reference)
+        if pinned:
+            check(
+                m["animation"]["sha256"] == pinned["animation"]
+                and m["pattern"]["sha256"] == pinned["pattern"]
+                and m["backdrop"] == pinned["colors"]
+                and evidence["verified_public_visual_attributes"] == pinned["attributes"],
+                "Модель, узор или палитра не совпадают с проверенной карточкой.",
+                "ASSET_CORRUPT",
+            )
+        check(
+            re.fullmatch(r"https://t\.me/nft/[A-Za-z0-9]{1,64}-[1-9][0-9]{0,9}", reference)
+            and m["animation"]["catalog_asset_url"] == reference
+            and re.fullmatch(
+                r"https://api\.changes\.tg/symbol/[a-z0-9-]+/[A-Za-z0-9_%'.()-]+\.tgs",
+                m["pattern"]["catalog_asset_url"],
+            )
+            and all(
+                isinstance(value, str) and 0 < len(value) <= 128
+                for value in (m["model_name"], m["pattern_name"], m["backdrop"]["name"])
+            )
+            and "center_color" in m["backdrop"],
+            "Неполные данные коллекционного подарка.",
+        )
+
+
+def _strict_tgs(raw):
+    try:
+        from gift_importer.media import ImportFailure, decode_lottie
+    except ImportError as exc:
+        raise Problem("IMPORTER_UNAVAILABLE", "Установите telegram-gift-importer.", stage="assets") from exc
+    try:
+        return decode_lottie(raw)[0]
+    except (ImportFailure, zlib.error, RecursionError) as exc:
+        raise Problem("ASSET_CORRUPT", "Неподдерживаемая структура TGS.", stage="assets") from exc
 
 
 class _Reader:
@@ -220,7 +293,7 @@ class _Reader:
             and m["schema"] == 1
             and m["demo_only"] is True
             and m["display_label"] == STAGED
-            and src in (DEMO, "user-licensed-local", "telegram-readonly", BOT)
+            and src in (DEMO, "user-licensed-local", "telegram-readonly", BOT, MIRROR)
             and kind in ("regular", "collectible"),
             "Недопустимый тип или источник подарка.",
         )
@@ -257,6 +330,8 @@ class _Reader:
                 evidence.get("live_authenticated_api_used") is not True,
                 "Тестовый материал не подтверждает обращение к API.",
             )
+        if src == MIRROR:
+            _public_gift(m, evidence, kind)
         if src == BOT:
             methods = set(evidence["methods"])
             check(
@@ -291,7 +366,7 @@ class _Reader:
                 "Цвета фона должны быть целыми RGB.",
             )
             meta.update(model=m["model_name"], pattern=m["pattern_name"], backdrop=palette)
-            if src == BOT:
+            if src in (BOT, MIRROR):
                 check(
                     evidence["verified_public_visual_attributes"]
                     == {
@@ -306,7 +381,7 @@ class _Reader:
             check(not m.get("pattern"), "Обычная карточка не принимает узор.")
             meta["stars"] = m.get("stars", 15)
             check(type(meta["stars"]) is int and 1 <= meta["stars"] <= 100000, "Некорректная цена подарка.")
-            if src == BOT:
+            if src in (BOT, MIRROR):
                 check(meta["stars"] == evidence["catalog_stars"], "Не совпала цена подарка.")
         for role in ["animation", "pattern"] if kind == "collectible" else ["animation"]:
             part = m[role]
@@ -315,22 +390,30 @@ class _Reader:
                 "Нужен файл из корня набора.",
             )
             data = self.read(part, role, MAX_LOTTIE)
-            if role == "pattern" and part["format"] == "bitmap" and src != BOT:
+            if role == "pattern" and part["format"] == "bitmap" and src not in (BOT, MIRROR):
                 _image(data)
                 continue
             check(part.get("format", "lottie") == "lottie", "Нужна анимация Lottie.")
-            if src == BOT or "source_tgs" in part:
+            if src in (BOT, MIRROR) or "source_tgs" in part:
                 raw = self.read(part["source_tgs"], role + "-tgs", MAX_TGS)
                 bot_limits(len(raw), len(data), meta.get("stars"))
                 check(
                     part["catalog_asset_size"] == len(raw)
                     and part["catalog_asset_sha256"] == digest(raw)
-                    and part.get("catalog_asset_url", "")
-                    in ("", "https://core.telegram.org/bots/api#getfile"),
+                    and (
+                        src == MIRROR
+                        or part.get("catalog_asset_url", "")
+                        in ("", "https://core.telegram.org/bots/api#getfile")
+                    ),
                     "Данные источника TGS расходятся с файлом.",
                 )
-                with gzip.GzipFile(fileobj=BytesIO(raw)) as stream:
-                    check(stream.read(MAX_LOTTIE + 1) == data, "TGS отличается от JSON.", "ASSET_CORRUPT")
+                if src == MIRROR:
+                    check(_strict_tgs(raw) == data, "TGS отличается от JSON.", "ASSET_CORRUPT")
+                else:
+                    with gzip.GzipFile(fileobj=BytesIO(raw)) as stream:
+                        check(
+                            stream.read(MAX_LOTTIE + 1) == data, "TGS отличается от JSON.", "ASSET_CORRUPT"
+                        )
             anim = parse(data)
             check(
                 0 < anim["w"] <= 4096
@@ -380,6 +463,7 @@ def _check_manifest(value):
     elif isinstance(value, str):
         check(
             "api.telegram.org/" not in value.lower()
+            and not re.search(r"[?&]token=", value, re.IGNORECASE)
             and not re.search(r"\b[0-9]{5,}:[a-zA-Z0-9_-]{20,}", value),
             "Ссылка с данными авторизации в манифесте.",
             "USAGE_DENIED",

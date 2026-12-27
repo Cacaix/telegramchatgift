@@ -27,6 +27,7 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.ChatActivityEnterView;
+import org.telegram.ui.Components.HintsController;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.recyclerview.ChatListItemAnimator;
 
@@ -139,6 +140,9 @@ final class ChatActivityCapture {
         nav = INavigationLayout.newLayout(ctx, false);
         nav.setFragmentStack(new ArrayList<>());
         ctx.setContentView(nav.getView());
+        // Suppress Telegram's first-run voice tutorial in this isolated profile.
+        // Otherwise it covers the first card and depends on the number of earlier jobs.
+        HintsController.Hint.RoundHint2.doNotShowAgain();
         chat = new ChatActivity(args);
         chat.forceEmptyHistory();
         if (!nav.addFragmentToStack(chat))
