@@ -11,6 +11,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.util.TypedValue;
 import org.telegram.ui.ComposeDrawable;
+import org.telegram.ui.Gifts.GiftSheet;
+import org.telegram.ui.Stars.StarGiftUniqueActionLayout;
 import android.widget.ImageView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
@@ -247,14 +249,9 @@ public class NativeRenderTest {
             translations.put("Gift2AttributeModel", "Модель");
             translations.put("Gift2AttributeBackdrop", "Фон");
             translations.put("Gift2AttributeSymbol", "Узор");
-            translations.put("Gift2UniqueRibbon", "демо");
             translations.put("Gift2UniqueView", "Смотреть");
             translations.put("ActionGiftStarsView", "Смотреть");
             translations.put("Gift2ActionOutInfoNoConvert", "Получатель · **%s**");
-            translations.put("Gift2ActionBotInfo", "Демонстрация подарка");
-            for (String form : new String[]{"one","two","few","many","other","zero"}) {
-                translations.put("Gift2ActionInfo_"+form, "Демонстрация подарка");
-            }
         }
         setField(Localization.class,null,"rawResBindings",ids);
         Localization localized = new Localization.Builder().addLocalization(translations).build();
@@ -408,15 +405,20 @@ public class NativeRenderTest {
         service.flags = 259;
 
         TLRPC.TL_textWithEntities caption = null;
-        if (row != null && !row.caption().isEmpty()) {
-            caption = new TLRPC.TL_textWithEntities();
-            caption.text = row.caption();
+        if (row != null) {
+            String text = row.caption();
+            // The editor shows the regular gift's name when no incoming note was supplied.
+            if (text.isEmpty() && !scene.collectible && !service.out) text = scene.object;
+            if (!text.isEmpty()) {
+                caption = new TLRPC.TL_textWithEntities();
+                caption.text = text;
+            }
         }
         if (scene.collectible) {
             var gift = new TL_stars.TL_starGiftUnique();
             gift.id = 900 + index;
             gift.gift_id = 700 + index;
-            gift.title = imported!=null&&imported.externalDemo?scene.object+" · ДЕМО":scene.object;
+            gift.title = scene.object;
             gift.slug = "";
             // #0 is an explicit invalid local placeholder, never the public
             // collectible serial or identifier and never an ownership claim.
@@ -457,7 +459,7 @@ public class NativeRenderTest {
             var gift = new TL_stars.TL_starGift();
             gift.id = 400 + index;
             gift.stars = row != null || imported!=null&&imported.externalDemo ? imported.catalogStars : 15 + index * 5;
-            gift.title = imported!=null&&imported.externalDemo?scene.object+" · ДЕМО":scene.object;
+            gift.title = scene.object;
             var action = new TLRPC.TL_messageActionStarGift();
             if (caption != null) {
                 action.flags |= 1 << 1;
@@ -483,8 +485,14 @@ public class NativeRenderTest {
             input.bindPattern(cell.starGiftLayout);
             // The native layout appends a catalog serial even to an offline object.
             // Keep its text renderer, replacing only the staged presentation value.
-            setField(org.telegram.ui.Stars.StarGiftUniqueActionLayout.class, cell.starGiftLayout,
+            setField(StarGiftUniqueActionLayout.class, cell.starGiftLayout,
                      "subtitle", new org.telegram.ui.Components.Text(input.title, 12));
+            // An empty string still leaves the diagonal band. Suppress only the ribbon,
+            // keeping Telegram's native background, pattern, button and caption intact.
+            setField(StarGiftUniqueActionLayout.class, cell.starGiftLayout, "ribbon",
+                     new GiftSheet.RibbonDrawable(cell, 1.0f) {
+                         @Override public void draw(Canvas canvas) {}
+                     });
         } else {
             Field field = ChatActionCell.class.getDeclaredField("imageReceiver");
             field.setAccessible(true);
