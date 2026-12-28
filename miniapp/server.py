@@ -10,6 +10,7 @@ import secrets
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -38,6 +39,54 @@ MAX_SAVED = int(os.getenv("MINIAPP_CACHE_MIB", "240")) * 1024 * 1024
 if not 0 < MAX_VIDEO <= MAX_SAVED:
     raise ValueError("Invalid video and download cache limits")
 MAX_AGE = 3600
+MAX_DOCUMENT = 50_000_000
+TELEGRAM_WEB = "https://web.telegram.org"
+
+
+def byte_range(value, size):
+    """Return one inclusive byte interval, or None to serve the entire file."""
+    match = re.fullmatch(r"bytes=(\d{0,19})-(\d{0,19})", value.strip(), re.IGNORECASE)
+    if not match or not any(match.groups()):
+        return None
+    left, right = match.groups()
+    if left:
+        start = int(left)
+        end = min(int(right), size - 1) if right else size - 1
+    else:
+        start, end = max(0, size - int(right)), size - 1
+    if start > end:
+        raise ValueError("Unsatisfiable range")
+    return start, end
+
+
+def send_document(token, uid, stream, size):
+    """Stream the verified MP4 into the requesting user's private bot chat."""
+    boundary = secrets.token_hex(24)
+    header = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{uid}\r\n'
+        f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="chat.mp4"\r\n'
+        "Content-Type: video/mp4\r\n\r\n"
+    ).encode()
+    trailer = f"\r\n--{boundary}--\r\n".encode()
+    conn = http.client.HTTPSConnection("api.telegram.org", timeout=90)
+    try:
+        conn.putrequest("POST", f"/bot{token}/sendDocument")
+        conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        conn.putheader("Content-Length", str(len(header) + size + len(trailer)))
+        conn.endheaders(header)
+        while chunk := stream.read(65536):
+            conn.send(chunk)
+        conn.send(trailer)
+        with conn.getresponse() as response:
+            if response.status in (400, 403):
+                return "BOT_CHAT_UNAVAILABLE"
+            if response.status == 200 and json.loads(response.read(65536)).get("ok") is True:
+                return "SENT"
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return "DELIVERY_FAILED"
 
 
 def verify_init(data, token, now):
@@ -120,6 +169,14 @@ def public_prefix(value):
     return value
 
 
+@dataclass
+class Download:
+    deadline: float
+    path: Path
+    owner: str
+    delivered: bool = False
+
+
 class Downloads:
     """Short-lived capability URLs for Telegram's native download dialog."""
 
@@ -129,27 +186,28 @@ class Downloads:
 
     def reap(self):
         with self.lock:
-            for key, (deadline, path) in list(self.items.items()):
-                if deadline < time.monotonic():
-                    path.unlink(missing_ok=True)
+            for key, item in list(self.items.items()):
+                if item.deadline <= time.monotonic():
+                    item.path.unlink(missing_ok=True)
                     del self.items[key]
 
-    def publish(self, key, path):
+    def publish(self, key, path, owner):
         with self.lock:
             while (
                 len(self.items) >= 8
-                or sum(p.stat().st_size for _, p in self.items.values()) + path.stat().st_size > MAX_SAVED
+                or sum(item.path.stat().st_size for item in self.items.values()) + path.stat().st_size
+                > MAX_SAVED
             ):
-                _, old = self.items.pop(next(iter(self.items)))
-                old.unlink(missing_ok=True)
-            self.items[key] = (time.monotonic() + 600, path)
+                self.items.pop(next(iter(self.items))).path.unlink(missing_ok=True)
+            self.items[key] = Download(time.monotonic() + 600, path, owner)
 
-    def open(self, key):
+    def open(self, key, owner=None):
         self.reap()
         with self.lock:
-            if key in self.items:
-                return self.items[key][1].open("rb")
-        return None
+            item = self.items.get(key)
+            if item and (owner is None or owner == item.owner):
+                return item, item.path.open("rb")
+        return None, None
 
 
 class Gateway(ThreadingHTTPServer):
@@ -176,6 +234,7 @@ class Gateway(ThreadingHTTPServer):
             raise ValueError("STUDIO_API must point to the internal HTTP renderer")
         self.downloads = Downloads()
         self.slot = threading.Lock()
+        self.delivery_slot = threading.Lock()
         super().__init__(address, Handler)
 
     def service_actions(self):
@@ -272,21 +331,79 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return str(uid)
 
+    def do_OPTIONS(self):
+        if not self.valid_host():
+            return
+        if not DOWNLOAD.fullmatch(urlsplit(self.path).path):
+            return self.reply(404, {"code": "NOT_FOUND"})
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", TELEGRAM_WEB)
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Range")
+        self.end_headers()
+
     def download(self, key):
-        stream = self.server.downloads.open(key)
+        _, stream = self.server.downloads.open(key)
         if not stream:
             return self.reply(404, {"code": "EXPIRED"})
         with stream:
-            self.send_response(200)
+            size = os.fstat(stream.fileno()).st_size
+            try:
+                part = byte_range(self.headers.get("Range", ""), size) if self.command == "GET" else None
+            except ValueError:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.send_header("Access-Control-Allow-Origin", TELEGRAM_WEB)
+                self.end_headers()
+                return
+            start, end = part or (0, size - 1)
+            remaining = end - start + 1
+            self.send_response(206 if part else 200)
+            if part:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Type", "video/mp4")
-            self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+            self.send_header("Content-Length", str(remaining))
             self.send_header("Content-Disposition", 'attachment; filename="chat.mp4"')
-            self.send_header("Access-Control-Allow-Origin", "https://web.telegram.org")
+            self.send_header("Access-Control-Allow-Origin", TELEGRAM_WEB)
+            self.send_header(
+                "Access-Control-Expose-Headers", "Content-Disposition, Content-Range, Accept-Ranges"
+            )
             self.send_header("Cache-Control", "private, no-store")
             self.end_headers()
             if self.command == "GET":
-                while chunk := stream.read(65536):
+                stream.seek(start)
+                while remaining and (chunk := stream.read(min(remaining, 65536))):
                     self.wfile.write(chunk)
+                    remaining -= len(chunk)
+
+    def send_video(self, uid, body):
+        try:
+            payload = json.loads(body)
+            key = payload["key"]
+            if set(payload) != {"key"} or not re.fullmatch("[a-f0-9]{48}", key):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return self.reply(400, {"code": "BAD_INPUT"})
+        if not self.server.delivery_slot.acquire(blocking=False):
+            return self.reply(429, {"code": "DELIVERY_BUSY"})
+        try:
+            item, stream = self.server.downloads.open(key, uid)
+            if not stream:
+                return self.reply(404, {"code": "EXPIRED"})
+            with stream:
+                size = os.fstat(stream.fileno()).st_size
+                if size > MAX_DOCUMENT:
+                    return self.reply(413, {"code": "DOCUMENT_LIMIT"})
+                if not item.delivered:
+                    result = send_document(self.server.token, uid, stream, size)
+                    if result != "SENT":
+                        return self.reply(502, {"code": result})
+                    item.delivered = True
+                return self.reply(200, {"ok": True})
+        finally:
+            self.server.delivery_slot.release()
 
     def do_GET(self):
         if not self.valid_host():
@@ -355,7 +472,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         imports = self.server.imports
         importing = self.path == "/app/telegram-gifts" and imports is not None
-        if self.path != "/app/render" and not importing:
+        sending = self.path == "/app/send-video" and self.server.token
+        if self.path != "/app/render" and not importing and not sending:
             return self.reply(404, {"code": "NOT_FOUND"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"code": "CONTENT_TYPE"})
@@ -370,6 +488,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(lengths[0]))
         if len(body) != int(lengths[0]):
             return self.reply(400, {"code": "BAD_INPUT"})
+        if sending:
+            return self.send_video(uid, body)
         if importing:
             try:
                 payload = json.loads(body)
@@ -390,13 +510,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.slot.acquire(blocking=False):
             return self.reply(429, {"code": "WORKER_BUSY"})
         try:
-            self.render(body, imports.packet(uid, body) if imports else None)
+            self.render(uid, body, imports.packet(uid, body) if imports else None)
         except GiftError as exc:
             self.reply(exc.status, {"code": exc.code})
         finally:
             self.server.slot.release()
 
-    def render(self, body, packet=None):
+    def render(self, uid, body, packet=None):
         conn = self.server.upstream()
         started = False
         saved = None
@@ -439,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 if saved:
                     saved.close()
-                    self.server.downloads.publish(key, Path(saved.name))
+                    self.server.downloads.publish(key, Path(saved.name), uid)
                     saved = None
                 # A truncated upstream response must never appear to be a complete video.
                 self.wfile.write(b"0\r\n\r\n")

@@ -131,6 +131,11 @@ const errorText = {
   LAYOUT_OVERFLOW: "Сообщение не помещается на экране. Сократите текст.",
   ASSET_MISSING: "Одного из подарков больше нет в каталоге. Выберите другой.",
   INVALID_ORIGIN: "Адрес не совпадает с настройками студии.",
+  EXPIRED: "Срок ссылки истёк. Создайте видео заново.",
+  DELIVERY_BUSY: "Бот отправляет другой файл. Попробуйте через несколько секунд.",
+  DELIVERY_FAILED: "Не удалось подтвердить отправку. Проверьте чат с ботом или скачайте в браузере.",
+  BOT_CHAT_UNAVAILABLE: "Откройте личный чат с ботом, нажмите «Старт» и повторите отправку.",
+  DOCUMENT_LIMIT: "Этот файл слишком большой для бота. Скачайте его в браузере.",
 };
 async function request(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...auth, ...options.headers } });
@@ -1121,6 +1126,98 @@ function saveLink(url, name) {
   a.click();
   a.remove();
 }
+function videoActions(blob, url, link) {
+  const actions = el("div", "video-actions");
+  const filename = "chat.mp4";
+  const local = () => saveLink(url, filename);
+  const download = button("Скачать MP4", "primary", local, "download");
+  actions.append(download);
+  if (!link) return actions;
+
+  const hint = el("p", "hint", "Ссылка на скачивание действует до 10 минут.");
+  hint.setAttribute("role", "status");
+  const browser = el("a", "browser-download", "Скачать в браузере");
+  browser.href = link;
+  browser.target = "_blank";
+  browser.rel = "noopener noreferrer";
+  browser.onclick = (event) => {
+    if (!tg?.openLink) return;
+    try {
+      tg.openLink(link);
+      event.preventDefault();
+    } catch {
+      // The HTTPS anchor still works if the Telegram bridge is unavailable.
+    }
+  };
+  download.onclick = () => {
+    if (!tg?.isVersionAtLeast?.("8.0") || typeof tg.downloadFile !== "function") {
+      browser.click();
+      return;
+    }
+    hint.textContent = "Если загрузка не началась, скачайте видео в браузере.";
+    try {
+      tg.downloadFile({ url: link, file_name: filename }, (accepted) => {
+        hint.textContent = accepted
+          ? "Проверьте загрузки Telegram. Если файла нет, скачайте его в браузере."
+          : "Загрузка не началась. Можно повторить попытку или скачать в браузере.";
+      });
+    } catch {
+      browser.click();
+    }
+  };
+
+  const key = link.match(/\/downloads\/([a-f0-9]{48})\.mp4$/)?.[1];
+  if (key && blob.size <= 50_000_000) {
+    const send = button(
+      "Получить в чате с ботом",
+      "secondary",
+      async () => {
+        send.disabled = true;
+        send.replaceChildren(el("span", "spin"), "Отправляем файл…");
+        try {
+          await request("./app/send-video", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key }),
+          });
+          send.replaceChildren(icon("check", 18), "Файл отправлен в чат");
+          hint.textContent = "Откройте личный чат с ботом, чтобы сохранить MP4.";
+        } catch (err) {
+          send.disabled = false;
+          send.replaceChildren(icon("plane", 18), "Получить в чате с ботом");
+          hint.textContent = err instanceof TypeError ? errorText.DELIVERY_FAILED : err.message;
+        }
+      },
+      "plane",
+    );
+    actions.append(send);
+  }
+  const links = el("div", "save-options", browser);
+  // The device share sheet can save the already received video even after the URL expires.
+  if (navigator.share && navigator.canShare && typeof File === "function") {
+    const data = { files: [new File([blob], filename, { type: blob.type })] };
+    let supported = false;
+    try {
+      supported = navigator.canShare(data);
+    } catch {
+      // Some embedded browsers expose sharing but disallow file checks.
+    }
+    if (supported) {
+      links.append(
+        button("Поделиться", "", async () => {
+          try {
+            await navigator.share(data);
+          } catch (err) {
+            if (err.name !== "AbortError")
+              hint.textContent = "Не удалось открыть меню. Скачайте видео в браузере.";
+          }
+        }),
+      );
+    }
+  }
+  actions.append(links, hint);
+  return actions;
+}
 function more() {
   modal("Действия со сценой");
   content.append(
@@ -1216,16 +1313,6 @@ async function renderVideo() {
     video.playsInline = true;
     video.src = resultUrl;
     video.preload = "auto";
-    const download = button(
-      "Скачать MP4",
-      "primary",
-      () => {
-        if (link && tg?.isVersionAtLeast?.("8.0")) tg.downloadFile({ url: link, file_name: "chat.mp4" });
-        else if (link && tg?.openLink) tg.openLink(link);
-        else saveLink(resultUrl, "chat.mp4");
-      },
-      "download",
-    );
     $("#modalTitle").textContent = "Видео готово";
     content.replaceChildren(
       video,
@@ -1238,10 +1325,8 @@ async function renderVideo() {
           (bytes / 1048576).toFixed(1).replace(".", ",") +
           " МБ",
       ),
-      download,
+      videoActions(blob, resultUrl, link),
     );
-    if (link)
-      content.append(el("p", "hint", "Скачайте ролик сейчас. Временная ссылка действует до 10 минут."));
     tg?.HapticFeedback?.notificationOccurred("success");
   } catch (err) {
     if (controller.signal.aborted || generation !== current) return;

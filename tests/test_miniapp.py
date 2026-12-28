@@ -94,10 +94,10 @@ class MiniAppTests(unittest.TestCase):
         self.addCleanup(self.cleanup_files)
 
     def cleanup_files(self):
-        for _, path in self.gateway.downloads.items.values():
-            path.unlink(missing_ok=True)
+        for item in self.gateway.downloads.items.values():
+            item.path.unlink(missing_ok=True)
 
-    def request(self, path, body=None, auth=True, **headers):
+    def request(self, path, body=None, auth=True, method=None, **headers):
         link = http.client.HTTPConnection("127.0.0.1", self.gateway.server_port, timeout=4)
         self.addCleanup(link.close)
         headers.setdefault("Host", "studio.example.org")
@@ -105,7 +105,7 @@ class MiniAppTests(unittest.TestCase):
             headers.setdefault("Authorization", "tma " + signed())
         if body is not None:
             headers.setdefault("Content-Type", "application/json")
-        link.request("GET" if body is None else "POST", path, body, headers)
+        link.request(method or ("GET" if body is None else "POST"), path, body, headers)
         response = link.getresponse()
         self.addCleanup(response.close)
         return response
@@ -294,6 +294,84 @@ class MiniAppTests(unittest.TestCase):
         with self.assertRaises(http.client.IncompleteRead):
             response.read()
         self.assertFalse(self.gateway.downloads.items)
+
+    def ready_video(self):
+        response = self.request("/app/render", b"ok")
+        self.assertEqual(response.read(), b"ftypmdat")
+        return urlsplit(response.getheader("X-Download-URL")).path
+
+    def test_external_download_head_ranges_and_web_preflight(self):
+        path = self.ready_video()
+        head = self.request(path, auth=False, method="HEAD")
+        self.assertEqual(head.getheader("Content-Length"), "8")
+        self.assertEqual(head.getheader("Accept-Ranges"), "bytes")
+        self.assertFalse(head.read())
+        web = self.request(path, auth=False, method="OPTIONS", Origin="https://web.telegram.org")
+        self.assertEqual(web.status, 204)
+        self.assertEqual(web.getheader("Access-Control-Allow-Origin"), "https://web.telegram.org")
+        self.assertIn("Range", web.getheader("Access-Control-Allow-Headers"))
+        for spec, span, expected in (
+            ("0-1", "0-1", b"ft"),
+            ("2-4", "2-4", b"ypm"),
+            ("4-", "4-7", b"mdat"),
+            ("-3", "5-7", b"dat"),
+            ("6-100", "6-7", b"at"),
+        ):
+            response = self.request(path, auth=False, Range="bytes=" + spec)
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.getheader("Content-Range"), f"bytes {span}/8")
+            self.assertEqual(response.getheader("Content-Length"), str(len(expected)))
+            self.assertIn("attachment", response.getheader("Content-Disposition"))
+            self.assertEqual(response.read(), expected)
+        for spec in ("8-", "4-2", "-0"):
+            response = self.request(path, auth=False, Range="bytes=" + spec)
+            self.assertEqual(response.status, 416)
+            self.assertEqual(response.getheader("Content-Range"), "bytes */8")
+            self.assertFalse(response.read())
+        self.assertEqual(self.request(path, auth=False).read(), b"ftypmdat")
+
+    @patch("miniapp.server.http.client.HTTPSConnection")
+    def test_bot_delivery_streams_only_to_verified_owner_on_request(self, connection):
+        path = self.ready_video()
+        key = Path(path).stem
+        route = "/app/send-video"
+        body = json.dumps({"key": key}).encode()
+        self.gateway.allowed.add(26)
+        self.assertEqual(self.request(route, body, auth=False).status, 401)
+        self.assertEqual(self.request(route, body, Authorization="tma " + signed(uid=26)).status, 404)
+        self.assertEqual(self.request(route, json.dumps({"key": key, "chat_id": 26}).encode()).status, 400)
+        with patch("miniapp.server.MAX_DOCUMENT", 7):
+            self.assertEqual(self.request(route, body).status, 413)
+        with self.gateway.delivery_slot:
+            self.assertEqual(self.request(route, body).status, 429)
+        connection.assert_not_called()
+        bot = connection.return_value
+        response = bot.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"ok":true}'
+        self.assertEqual(self.request(route, body).status, 200)
+        self.assertEqual(self.request(route, body).status, 200)
+        connection.assert_called_once_with("api.telegram.org", timeout=90)
+        bot.putrequest.assert_called_once_with("POST", f"/bot{TOKEN}/sendDocument")
+        headers = dict(call.args for call in bot.putheader.call_args_list)
+        data = bot.endheaders.call_args.args[0] + b"".join(call.args[0] for call in bot.send.call_args_list)
+        self.assertEqual(int(headers["Content-Length"]), len(data))
+        self.assertIn(b'name="chat_id"\r\n\r\n25\r\n', data)
+        self.assertIn(b'filename="chat.mp4"\r\nContent-Type: video/mp4\r\n\r\nftypmdat\r\n', data)
+        self.assertEqual(self.request(path, auth=False).read(), b"ftypmdat")
+
+    @patch("miniapp.server.send_document", return_value="DELIVERY_FAILED")
+    def test_delivery_retry_and_expiration(self, send):
+        path = self.ready_video()
+        body = json.dumps({"key": Path(path).stem}).encode()
+        first = self.request("/app/send-video", body)
+        self.assertEqual(first.status, 502)
+        self.assertEqual(json.loads(first.read())["code"], "DELIVERY_FAILED")
+        send.return_value = "SENT"
+        self.assertEqual(self.request("/app/send-video", body).status, 200)
+        with patch("miniapp.server.time.monotonic", return_value=time.monotonic() + 700):
+            self.assertEqual(self.request("/app/send-video", body).status, 404)
+        self.assertEqual(send.call_count, 2)
 
     def test_local_mode_needs_localhost_and_writes_no_video(self):
         self.gateway = self.enterContext(

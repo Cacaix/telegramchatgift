@@ -164,8 +164,8 @@ class MiniAppLive(unittest.TestCase):
             self.assertGreater(collectible, 80)
             print(f"firstBytesMs={first:.0f} bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}")
         finally:
-            for _, path in self.gateway.downloads.items.values():
-                path.unlink(missing_ok=True)
+            for item in self.gateway.downloads.items.values():
+                item.path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
