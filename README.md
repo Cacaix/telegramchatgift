@@ -12,6 +12,8 @@ docker compose up -d --build --wait --wait-timeout 120 api miniapp
 
 Откройте [Chat Studio](http://127.0.0.1:8081/). Нажмите на участника, чтобы задать фото и статус. Выберите, чей экран показывать, добавьте сообщения и [подарки](docs/gifts.md), затем нажмите «Создать видео». В Mini App с настроенным ключом доступна [загрузка подарков из Telegram по ID и ссылке на NFT](docs/miniapp.md#telegram-import). Черновик сохраняется на устройстве. Локальный запуск работает без бота. Для запуска внутри Telegram настройте [HTTPS и кнопку меню](docs/miniapp.md). Для отдельного бота предусмотрены команды `/start` и `/app`.
 
+В [сборке с FlorisBoard](docs/http-api.md#live-keyboard) включите «Клавиатуру» под участниками. В предпросмотре реплики набираются по буквам. В MP4 видны реальные нажатия и переключение раскладок. [Пример JSON](docs/examples/live.scene.json) можно открыть через меню редактора.
+
 ## HTTP API в Docker
 
 Если образ `telegramchat-api:local` уже собран, запустите в корне проекта следующие команды PowerShell. При первой установке см. [сборку образа](docs/http-api.md#setup).
@@ -52,7 +54,7 @@ curl.exe --fail --remove-on-error -H "Content-Type: application/json" --data-bin
 
 На подготовленном Linux запустите `source ~/.cache/telegramchat/venv/bin/activate` и используйте `studio` вместо `.\studio.ps1`. Для новой машины см. [установку и проверку среды](docs/implementation.md#setup).
 
-**Платформа.** Клиент HTTP может работать на любом устройстве с доступом к сервису. Сцену и план можно проверить обычным Python на Windows или Linux. При выпуске Robolectric открывает штатный `org.telegram.ui.ChatActivity` из исходников Telegram для Android. Экран сам размещает сообщения, разделитель даты и поле ввода. Клавиатуру программа берёт из локальной записи или статического профиля. Для сборки нужны Linux x86_64, JDK и Android SDK. Телефон, эмулятор и APK для пользователя не требуются. Подробнее о [выборе движка](docs/architecture/decisions.md#renderer).
+**Платформа.** Клиент HTTP может работать на любом устройстве с доступом к сервису. Сцену и план можно проверить обычным Python на Windows или Linux. При выпуске Robolectric открывает штатный `org.telegram.ui.ChatActivity` из исходников Telegram для Android. Экран сам размещает сообщения, разделитель даты и поле ввода. Доступны статический профиль клавиатуры, запись ввода и живой набор FlorisBoard через HTTP. Для сборки нужны Linux x86_64, JDK и Android SDK. Телефон, эмулятор и APK для пользователя не требуются. Подробнее о [выборе движка](docs/architecture/decisions.md#renderer).
 
 Если вы обновляете уже собранный проект, один раз выполните в WSL `bash tools/prepare-host.sh --build`. Для нового плана используйте новый ключ. Подробнее о [сборке и работе ChatActivity](docs/implementation.md#chat-activity).
 

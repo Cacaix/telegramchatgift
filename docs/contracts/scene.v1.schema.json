@@ -72,6 +72,15 @@
             "replyIds": { "$ref": "#/$defs/replyIds" },
             "offsetMs": { "$ref": "#/$defs/time" }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "replyIds"],
+          "properties": {
+            "mode": { "const": "live" },
+            "replyIds": { "$ref": "#/$defs/replyIds" }
+          }
         }
       ]
     },

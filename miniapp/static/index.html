@@ -57,6 +57,17 @@
           ></button>
         </div>
         <div id="people"></div>
+        <button
+          id="keyboardToggle"
+          role="switch"
+          aria-checked="false"
+          aria-label="Клавиатура в видео"
+          aria-describedby="keyboardHint"
+          hidden
+        >
+          <span class="keyboard-label">Клавиатура<small id="keyboardHint"></small></span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
         <div class="panel">
           <div id="events"></div>
           <div class="row-actions">
@@ -101,6 +112,7 @@
             <div id="messages"></div>
             <canvas id="confetti" width="720" height="1320" aria-hidden="true" hidden></canvas>
           </div>
+          <div class="live-composer" hidden><span id="typingPreview"></span></div>
           <div class="player">
             <button id="play" class="ico" data-icon="play" aria-label="Воспроизвести"></button>
             <span id="current">00:00</span>

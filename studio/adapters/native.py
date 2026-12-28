@@ -264,6 +264,10 @@ class NativeHost:
     def render(self, plan: Snapshot, work: Path, lease: int) -> dict:
         import fcntl
 
+        if plan.read()["keyboard"]["mode"] == "live":
+            raise Problem(
+                "IME_UNAVAILABLE", "Для живого ввода используйте HTTP API с FlorisBoard.", field="/keyboard"
+            )
         work = work.resolve()
         temp = work / "tmp"
         temp.mkdir()

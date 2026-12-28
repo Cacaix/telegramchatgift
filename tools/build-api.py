@@ -19,6 +19,42 @@ def copy(src, dest):
         shutil.copy2(src, dest)
 
 
+def package_floris(app, root, gradle):
+    """Keep only the pinned unit-test runtime, never the source tree, caches or message captures."""
+    app = app.resolve()
+    runtime = root / "floris"
+    cp = Path("build/live-typing.classpath")
+    driver = (
+        app / "build/tmp/kotlin-classes/debugUnitTest/dev/patrickgold/florisboard/host/LiveTypingTest.class"
+    )
+    if not driver.is_file() or b"floris.worker" not in driver.read_bytes():
+        raise ValueError("Build the live driver with run-host-test.sh --live-classpath first")
+    for path in (
+        "build/intermediates/assets/debug/mergeDebugAssets",
+        "build/intermediates/packaged_manifests/debugUnitTest/processDebugUnitTestManifest/AndroidManifest.xml",
+        "build/intermediates/apk_for_local_test/debugUnitTest/packageDebugUnitTestForUnitTest/apk-for-local-test.ap_",
+    ):
+        copy(app / path, runtime / path)
+    roots = [app, app.parent / "lib", app.parent.parent / "jetpref", gradle.resolve() / "caches"]
+    paths = []
+    for i, entry in enumerate((app / cp).read_text().strip().split(":")):
+        src = Path(entry)
+        if not src.is_absolute() or not any(src.resolve().is_relative_to(base) for base in roots):
+            raise ValueError("Unexpected FlorisBoard classpath location")
+        if not src.exists():
+            continue
+        if not (
+            src.suffix == ".jar" and src.is_file() or src.is_dir() and src.name in {"out", "debugUnitTest"}
+        ):
+            raise ValueError("Unexpected FlorisBoard artifact")
+        rel = Path("classpath") / str(i) / src.name
+        copy(src, runtime / rel)
+        paths.append(str(CONTAINER / "floris" / rel))
+    (runtime / cp).write_text(":".join(paths) + "\n")
+    for name in ("FlorisBoard-LICENSE.txt", "JetPref-LICENSE.txt"):
+        copy(REPO / "florisboard-native-jvm" / name, runtime / name)
+
+
 def package(host, context):
     for src, dst in [
         ("Dockerfile", "Dockerfile"),
@@ -62,6 +98,7 @@ def package(host, context):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", default="telegramchat-api:local")
+    parser.add_argument("--floris-app", type=Path, help="Optional patched FlorisBoard app directory")
     parser.add_argument(
         "--host", type=Path, default=os.getenv("STUDIO_HOST", "~/.cache/telegramchat/native-v1")
     )
@@ -79,6 +116,9 @@ def main():
         parser.error("Refresh the runtime with bash tools/prepare-host.sh --compile-only.")
     with tempfile.TemporaryDirectory(prefix="telegramchat-image-") as directory:
         package(host, Path(directory))
+        if args.floris_app:
+            gradle = Path(os.getenv("GRADLE_USER_HOME", Path.home() / ".gradle"))
+            package_floris(args.floris_app.expanduser(), Path(directory) / "runtime", gradle)
         subprocess.run(["docker", "build", "--tag", args.tag, directory], check=True)
 
 

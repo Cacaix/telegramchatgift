@@ -52,6 +52,44 @@ class StageTest(unittest.TestCase):
         if field:
             self.assertEqual(e.exception.field, field)
 
+    def test_live_keyboard_keeps_send_frames_and_presses_every_character(self):
+        for fps in (24, 30):
+            doc = example("live")
+            doc["output"]["fps"] = fps
+            plan = self.plan(doc)
+            self.assertEqual(plan["keyboardFrames"], [])
+            self.assertEqual(plan["assets"], [])
+            changes = iter(plan["draftChanges"])
+            previous = 0
+            for row in plan["events"]:
+                send = first_frame(row["atMs"], fps)
+                self.assertEqual(row["firstFrame"], send)
+                if row["id"] in doc["keyboard"]["replyIds"]:
+                    for i in range(1, len(row["text"]) + 1):
+                        step = next(changes)
+                        release = first_frame(step["atMs"], fps)
+                        self.assertLess(previous, step["pressFrame"])
+                        self.assertLess(step["pressFrame"], release)
+                        self.assertLess(release, send)
+                        self.assertEqual(step["text"], row["text"][:i])
+                        self.assertEqual(step["cursorUtf16"], i)
+                        previous = release
+                    self.assertEqual(next(changes), {"atMs": row["atMs"], "text": "", "cursorUtf16": 0})
+                previous = send
+            self.assertIsNone(next(changes, None))
+
+    def test_live_keyboard_rejects_unplayable_replies(self):
+        doc = example("live")
+        for text in ("Ок 👌", "Два  пробела", "Цена 10%"):
+            doc["events"][1]["text"] = text
+            self.problem(doc, "KEY_UNAVAILABLE", "/events/1/text")
+        doc["events"][1].update(text="Слишком быстро", atMs=350)
+        self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/1/atMs")
+        doc["keyboard"]["replyIds"] = ["intro"]
+        self.problem(doc, "DRAFT_MISMATCH", "/keyboard/replyIds/0")
+        doc["keyboard"]["replyIds"] = ["time", "hello"]
+        self.problem(doc, "DRAFT_MISMATCH", "/keyboard/replyIds/1")
+
     def test_bad_json(self):
         for raw in [
             b"\xff",

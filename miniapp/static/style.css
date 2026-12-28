@@ -263,6 +263,84 @@ h2 {
   gap: 12px;
   margin-bottom: 16px;
 }
+#keyboardToggle {
+  display: flex;
+  width: 100%;
+  padding: 11px 15px;
+  margin-bottom: 13px;
+  gap: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 15px;
+  text-align: left;
+}
+#keyboardToggle > svg {
+  color: var(--dim);
+}
+.keyboard-label {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+}
+#keyboardHint {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--dim);
+}
+.switch {
+  flex: none;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  background: #495464;
+  border-radius: 15px;
+}
+.switch::before {
+  display: block;
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.15s;
+}
+#keyboardToggle[aria-checked="true"] > svg {
+  color: var(--blue);
+}
+[aria-checked="true"] .switch {
+  background: var(--primary);
+}
+[aria-checked="true"] .switch::before {
+  transform: translateX(18px);
+}
+.live-composer {
+  display: flex;
+  align-items: center;
+  background: #182430;
+  padding: 10px 15px;
+  gap: 10px;
+  color: var(--blue);
+}
+#typingPreview {
+  color: white;
+  flex: 1;
+  overflow: hidden;
+  white-space: pre;
+  font-size: 15px;
+}
+#typingPreview:empty::before {
+  content: "Сообщение";
+  color: var(--dim);
+}
+#typingPreview:not(:empty)::after {
+  content: "";
+  display: inline-block;
+  border-right: 2px solid var(--blue);
+  vertical-align: text-bottom;
+  height: 1.15em;
+}
 .actor {
   gap: 11px;
   min-width: 0;

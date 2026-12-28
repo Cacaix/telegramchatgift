@@ -1,0 +1,19 @@
+{
+  "schema": "scene.v1",
+  "id": "live-typing",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "selfId": "me",
+  "participants": [
+    { "id": "friend", "name": "Мира", "status": "online" },
+    { "id": "me", "name": "Саша" }
+  ],
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 30, "durationMs": 9000 },
+  "keyboard": { "mode": "live", "replyIds": ["hello", "time"] },
+  "events": [
+    { "id": "intro", "kind": "message", "senderId": "friend", "atMs": 0, "chatTime": "19:00", "text": "Я у входа. Ты где?" },
+    { "id": "hello", "kind": "message", "senderId": "me", "atMs": 3500, "chatTime": "19:00", "text": "Привет! Уже иду" },
+    { "id": "question", "kind": "message", "senderId": "friend", "atMs": 4350, "chatTime": "19:00", "text": "Жду у метро?" },
+    { "id": "time", "kind": "message", "senderId": "me", "atMs": 7950, "chatTime": "19:01", "text": "OK, ещё 5 минут." }
+  ]
+}

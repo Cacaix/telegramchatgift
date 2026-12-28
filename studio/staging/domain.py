@@ -111,10 +111,54 @@ def _bindings(scene: dict) -> list[tuple[int, dict]]:
     return result
 
 
+def _live_keyboard(scene: dict) -> list[dict]:
+    """Reserve a visible down and release per character before the original send frame."""
+    fps = scene["output"]["fps"]
+    changes = []
+    for idx, row in _bindings(scene):
+        text = row["text"]
+        if not regex.fullmatch(r"[а-яА-ЯёЁa-zA-Z0-9 .,?!:;\-]+", text) or "  " in text:
+            raise Problem(
+                "KEY_UNAVAILABLE",
+                "Для набора выберите текст на русском или английском без эмодзи и двойных пробелов.",
+                field=f"/events/{idx}/text",
+                event=row["id"],
+            )
+        send = first_frame(row["atMs"], fps)
+        previous = first_frame(scene["events"][idx - 1]["atMs"], fps) if idx else 0
+        start = max(previous + 1, send - first_frame(180 * len(text) + 160, fps))
+        span = send - start
+        if span < 2 * len(text):
+            raise Problem(
+                "DRAFT_UNDERSAMPLED",
+                "Оставьте до отправки по два кадра на каждый символ.",
+                field=f"/events/{idx}/atMs",
+                event=row["id"],
+            )
+        # Restrict the input to single-unit keys. The IME checks each committed
+        # prefix independently, including spaces, case and extended Russian keys.
+        for i in range(len(text)):
+            down = start + i * span // len(text)
+            end = start + (i + 1) * span // len(text)
+            release = down + min(end - down - 1, (end - down + 1) // 2)
+            changes.append(
+                {
+                    "pressFrame": down,
+                    "atMs": release * 1000 // fps,
+                    "text": text[: i + 1],
+                    "cursorUtf16": i + 1,
+                }
+            )
+        changes.append({"atMs": row["atMs"], "text": "", "cursorUtf16": 0})
+    return changes
+
+
 def _keyboard(scene: dict, asset: dict | None) -> tuple[list[dict], list[dict]]:
     kb = scene["keyboard"]
     if kb["mode"] == "off":
         return [], []
+    if kb["mode"] == "live":
+        return _live_keyboard(scene), []
     fps = scene["output"]["fps"]
     metadata = asset["metadata"]
     bindings = _bindings(scene)
@@ -182,7 +226,7 @@ def _keyboard(scene: dict, asset: dict | None) -> tuple[list[dict], list[dict]]:
 def references(scene: dict) -> dict[str, str]:
     refs = {e["asset"]: "gift" for e in scene["events"] if e["kind"] == "gift"}
     kb = scene["keyboard"]
-    if kb["mode"] != "off":
+    if kb["mode"] in ("static", "replay"):
         if kb["asset"] in refs:
             raise Problem(
                 "ASSET_INCOMPATIBLE",

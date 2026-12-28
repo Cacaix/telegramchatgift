@@ -123,7 +123,7 @@ class Service:
                     self.ready.set()
                     LOG.info("worker ready after %d ms", elapsed_ms(start))
                     try:
-                        while capture.jvm.poll() is None and not self.stop.wait(0.2):
+                        while capture.running() and not self.stop.wait(0.2):
                             pass
                     finally:
                         self.ready.clear()
@@ -139,7 +139,7 @@ class Service:
         if not self.slot.acquire(blocking=False):
             raise Problem("WORKER_BUSY", "Исполнитель занят.", stage="render")
         try:
-            if not self.ready.is_set() or self.capture is None or self.capture.jvm.poll() is not None:
+            if not self.ready.is_set() or self.capture is None or not self.capture.running():
                 raise Problem("WARMING_UP", "Идёт прогрев исполнителя.", stage="render")
             if imported:
                 packet = parse(raw)
@@ -151,7 +151,7 @@ class Service:
             plan = prepare(scene(raw), self.catalog).plan
             return self.capture.render(plan, emit)
         finally:
-            if self.capture is not None and self.capture.jvm.poll() is not None:
+            if self.capture is not None and not self.capture.running():
                 self.ready.clear()
             self.slot.release()
 
@@ -189,7 +189,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, scene_schema())
         elif self.path == "/readyz":
             ready = service.ready.is_set()
-            self._json(200 if ready else 503, {"ready": ready, "busy": service.slot.locked()})
+            state = {"ready": ready, "busy": service.slot.locked()}
+            if ready and getattr(service.capture, "ime", None) is not None:
+                state["liveKeyboard"] = True
+            self._json(200 if ready else 503, state)
         else:
             self._json(404, {"code": "NOT_FOUND"})
 

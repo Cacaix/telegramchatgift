@@ -243,6 +243,24 @@ class Gateway(ThreadingHTTPServer):
     def upstream(self):
         return http.client.HTTPConnection(self.api.hostname, self.api.port or 80, timeout=300)
 
+    def live_keyboard(self):
+        # The catalog and editing must remain available when the renderer is offline.
+        conn = self.upstream()
+        conn.timeout = 3
+        try:
+            conn.request("GET", "/readyz")
+            with conn.getresponse() as response:
+                status = json.loads(response.read(4096))
+                return (
+                    response.status == 200
+                    and isinstance(status, dict)
+                    and status.get("liveKeyboard") is True
+                )
+        except (OSError, ValueError, http.client.HTTPException):
+            return False
+        finally:
+            conn.close()
+
     def manifest(self, ref):
         if not ASSET.fullmatch(ref):
             raise ValueError
@@ -429,6 +447,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             imports = self.server.imports
+            if path == "/app/features":
+                return self.reply(200, {"liveKeyboard": self.server.live_keyboard()})
             if path == "/app/telegram-gifts" and imports:
                 return self.reply(200, {"gifts": imports.query(uid)})
             if path == "/app/catalog":

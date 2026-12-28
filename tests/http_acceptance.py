@@ -30,8 +30,9 @@ class LiveHTTP(unittest.TestCase):
         deadline = time.monotonic() + 85
         while time.monotonic() < deadline:
             response = self.request()
-            if json.loads(response.read()) == {"ready": True, "busy": False}:
-                return
+            state = json.loads(response.read())
+            if state["ready"] and not state["busy"]:
+                return state
             time.sleep(0.25)
         self.fail("Worker did not become ready")
 
@@ -51,11 +52,86 @@ class LiveHTTP(unittest.TestCase):
         self.assertIn(b"mdat", check.read())
 
     def test_bad_request_does_not_consume_slot(self):
-        self.wait_ready()
+        initial = self.wait_ready()
         invalid = self.render(b'{"id":"a","id":"b"}')
         self.assertEqual(invalid.status, 400)
         self.assertEqual(json.loads(invalid.read())["code"], "BAD_INPUT")
-        self.assertEqual(json.loads(self.request().read()), {"ready": True, "busy": False})
+        self.assertEqual(json.loads(self.request().read()), initial)
+
+    def test_optional_live_keyboard(self):
+        initial = self.wait_ready()
+        scene = example()
+        scene["keyboard"] = {"mode": "live", "replyIds": ["m2"]}
+        scene["output"].update(fps=24, durationMs=1900)
+        scene["events"][1]["text"] = "да"
+        if not initial.get("liveKeyboard"):
+            response = self.render(json.dumps(scene).encode())
+            self.assertEqual(response.status, 400)
+            self.assertEqual(json.loads(response.read())["code"], "IME_UNAVAILABLE")
+            self.assertEqual(json.loads(self.request().read()), initial)
+            return
+        for text in ("да", "OK, ёж!"):
+            scene["events"][1]["text"] = text
+            response = self.render(json.dumps(scene).encode())
+            self.assertEqual(response.status, 200)
+            pixels = sp.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-i",
+                    "pipe:0",
+                    "-vf",
+                    "crop=720:500:0:1048,scale=180:125",
+                    "-pix_fmt",
+                    "gray",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ],
+                input=response.read(),
+                stdout=sp.PIPE,
+                check=True,
+                timeout=15,
+            ).stdout
+            size = 180 * 125
+            frames = [pixels[i : i + size] for i in range(0, len(pixels), size)]
+            self.assertEqual(len(frames), 46)
+            # A static keyboard would stay unchanged through the typing interval.
+            self.assertGreater(
+                max(
+                    sum(abs(a - b) > 40 for a, b in zip(frames[0], frame, strict=True))
+                    for frame in frames[1:36]
+                ),
+                50,
+            )
+            self.assertEqual(self.wait_ready(), initial)
+
+    def test_disconnect_during_live_typing_releases_both_workers(self):
+        state = self.wait_ready()
+        if not state.get("liveKeyboard"):
+            self.skipTest("FlorisBoard is not installed")
+        scene = example("live")
+        scene["events"][1]["atMs"] = 2200
+        response = self.render(json.dumps(scene).encode())
+        self.assertEqual(response.status, 200)
+        # Consume the first few frames while the IME is still producing the reply.
+        fragments = 0
+        while fragments < 6:
+            header = response.read(8)
+            self.assertEqual(len(header), 8)
+            size = int.from_bytes(header[:4], "big")
+            self.assertTrue(8 <= size <= 16 * 1024 * 1024)
+            self.assertEqual(len(response.read(size - 8)), size - 8)
+            fragments += header[4:] == b"mdat"
+        response.close()
+        self.assertEqual(self.wait_ready(), state)
+        scene = example()
+        scene["events"][1]["text"] = "Новый чат"
+        scene["keyboard"] = {"mode": "live", "replyIds": ["m2"]}
+        check = self.render(json.dumps(scene).encode())
+        self.assertEqual(check.status, 200)
+        self.assertIn(b"mdat", check.read())
 
     def test_new_dialog_changes_title_and_starts_empty(self):
         self.wait_ready()

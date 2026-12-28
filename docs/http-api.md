@@ -18,6 +18,28 @@ curl --fail http://127.0.0.1:8080/readyz
 
 [Compose](../compose.yaml) публикует порт только на `127.0.0.1:8080`. Встроенной авторизации нет. Для внешнего доступа нужен доверенный шлюз с ограничением запросов, TLS и проверкой клиентов. Прокси должен пропускать поток без буферизации и поддерживать длительные ответы.
 
+<a id="live-keyboard"></a>
+## Живой набор FlorisBoard
+
+Обычная сборка работает с режимами `off`, `static` и `replay`. Для `live` нужен второй прогретый процесс Java с FlorisBoard. Подготовьте [исходники и окружение FlorisBoard](../florisboard-native-jvm/README.md#reproduction) и хост Telegram. Оставьте тот же `GRADLE_USER_HOME`, который использовался при сборке клавиатуры. Из корня проекта выполните следующие команды, указав абсолютный путь к модулю `app`.
+
+```bash
+repo="$PWD"
+FLORIS_APP=/path/to/floris-052/upstream/app
+(cd "$FLORIS_APP/.." && bash "$repo/florisboard-native-jvm/run-host-test.sh" --live-classpath)
+python3 tools/build-api.py --tag telegramchat-api:live-floris --floris-app "$FLORIS_APP"
+export STUDIO_API_IMAGE=telegramchat-api:live-floris
+docker compose up -d --build --wait --wait-timeout 150 api miniapp
+curl --fail http://127.0.0.1:8080/readyz
+python3 tools/check-api.py docs/examples/live.scene.json /tmp/live.mp4
+```
+
+Для следующих запусков Compose сохраните `STUDIO_API_IMAGE` в окружении. Для запуска HTTP-службы напрямую в Linux укажите `STUDIO_FLORIS_APP="$FLORIS_APP"`. CLI с разовым запуском JVM режим `live` не поддерживает.
+
+В [примере сцены](examples/live.scene.json) задано `"keyboard": {"mode": "live", "replyIds": ["hello", "time"]}`. Для этих двух исходящих реплик программа имитирует касания клавиш FlorisBoard. Служба клавиатуры вводит текст во вспомогательное поле Android EditText через InputConnection. После каждого нажатия процесс клавиатуры передаёт кадры и фактический символ по закрытому каналу в пределах контейнера. Процесс Telegram вводит символ в поле ChatActivity через его InputConnection и сверяет текст и позицию курсора. При несовпадении экспорт прерывается. Ограничения текста и интервалов описаны в [контракте сцены](architecture/contracts.md#ввод-текста).
+
+Проверяйте флаг `liveKeyboard: true` в `GET /readyz`. Без FlorisBoard запрос с `mode: "live"` вернёт HTTP 400 с кодом `IME_UNAVAILABLE`. В локальном прогоне Docker Desktop на прогретом сервисе для примера при 30 кадрах/с первый фрагмент пришёл за 461 мс, первый кадр декодирован за 502 мс, весь девятисекундный ролик получен за 12,27 с. После запроса `docker stats` показал 1,47 ГиБ у API с обеими JVM и 18 МиБ у Mini App. Это единичный замер, пиковая память может быть выше.
+
 <a id="contract"></a>
 ## Контракт
 
@@ -28,7 +50,7 @@ curl --fail http://127.0.0.1:8080/readyz
 | Метод и путь | Ответ |
 |---|---|
 | `GET /healthz` | `200` означает, что HTTP-служба отвечает. |
-| `GET /readyz` | `503` во время инициализации. После полного пробного рендера возвращает `200` и поля `ready`, `busy`. Свободный исполнитель возвращает `{"ready":true,"busy":false}`. |
+| `GET /readyz` | `503` во время инициализации. После пробного рендера возвращает `200` и поля `ready`, `busy`. Готовая сборка с FlorisBoard дополнительно возвращает `"liveKeyboard":true`. |
 | `GET /v1/scene.schema.json` | [JSON Schema](contracts/scene.v1.schema.json) входного документа. |
 | `GET /v1/gifts` | `200` и объект с полями `purpose` и `gifts`. В списке только установленные подарки Telegram. Без каталога список пуст. |
 | `POST /v1/render` | Тело запроса — один [документ scene.v1](architecture/contracts.md) в UTF-8. Ответ — `200 video/mp4` с `Transfer-Encoding: chunked`. |

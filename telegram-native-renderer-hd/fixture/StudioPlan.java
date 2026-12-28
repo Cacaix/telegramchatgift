@@ -24,7 +24,7 @@ import org.telegram.ui.Components.RLottieNative;
 final class StudioPlan {
     record Row(String id, int localId, long at, int firstFrame, boolean outgoing,
                int date, String text, String asset, String caption) {}
-    record Draft(long at, String text) {}
+    record Draft(long at, String text, int pressFrame) {}
 
     final List<Row> rows = new ArrayList<>();
     final List<Draft> drafts = new ArrayList<>();
@@ -34,6 +34,7 @@ final class StudioPlan {
     final String hash, selfName, otherName, otherStatus, otherAvatar, keyboardManifest, chatDate;
     final int fps, frameCount, offset, enterMs;
     final long durationMs;
+    final boolean liveKeyboard;
     final JSONArray observed = new JSONArray();
     final JSONArray media = new JSONArray();
 
@@ -104,6 +105,7 @@ final class StudioPlan {
             default -> throw new IllegalArgumentException("Invalid participant status");
         };
         JSONObject kb = plan.getJSONObject("keyboard");
+        liveKeyboard = "live".equals(kb.getString("mode"));
         keyboardManifest = kb.has("asset") ? manifest(kb.getString("asset")) : "";
         offset = kb.optInt("offsetMs", 0);
         JSONArray changes = plan.getJSONArray("draftChanges");
@@ -111,7 +113,7 @@ final class StudioPlan {
             JSONObject d = changes.getJSONObject(i);
             String text = d.getString("text");
             require(text.length() == d.getInt("cursorUtf16"), "Invalid cursor");
-            drafts.add(new Draft(d.getLong("atMs"),text));
+            drafts.add(new Draft(d.getLong("atMs"),text,d.optInt("pressFrame", -1)));
         }
         chatDate = plan.getString("chatDate");
         java.time.LocalDate day = java.time.LocalDate.parse(chatDate);

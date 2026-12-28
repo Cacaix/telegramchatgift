@@ -1,6 +1,6 @@
 services:
   api:
-    image: telegramchat-api:local
+    image: ${STUDIO_API_IMAGE:-telegramchat-api:local}
     init: true
     ports:
       - "127.0.0.1:8080:8080"

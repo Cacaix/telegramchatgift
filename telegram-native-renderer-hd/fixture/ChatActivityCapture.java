@@ -60,6 +60,7 @@ final class ChatActivityCapture {
     private final ChatActivityEnterView composer;
     private final FireworksOverlay fireworks;
     private final KeyboardLayerInput keyboard;
+    private final LiveKeyboardInput live;
     private final Path output;
     private final Bitmap pixels = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
     private final Canvas canvas = new Canvas(pixels);
@@ -123,6 +124,7 @@ final class ChatActivityCapture {
             session.nav.removeFragmentFromStack(session.chat, true);
             for (var gift : plan.gifts.values()) gift.close();
             if (session.keyboard != null) session.keyboard.close();
+            if (session.live != null) session.live.close();
             session.pixels.recycle();
         }
     }
@@ -136,7 +138,9 @@ final class ChatActivityCapture {
         keyboard =
                 KeyboardLayerInput.load(
                         plan.root, plan.keyboardManifest, WIDTH, HEIGHT, SYSTEM_BAR);
-        keyboardTop = keyboard == null ? HEIGHT - SYSTEM_BAR : keyboard.top;
+        int inset = plan.liveKeyboard ? LiveKeyboardInput.HEIGHT + SYSTEM_BAR :
+                keyboard == null ? 0 : keyboard.openInset;
+        keyboardTop = HEIGHT - Math.max(SYSTEM_BAR, inset);
         for (var row : plan.rows)
             if (!row.asset().isEmpty()) {
                 materials.put(
@@ -186,8 +190,8 @@ final class ChatActivityCapture {
                                 Insets.of(0, SYSTEM_BAR, 0, 0))
                         .setInsets(
                                 WindowInsetsCompat.Type.ime(),
-                                Insets.of(0, 0, 0, keyboard == null ? 0 : keyboard.openInset))
-                        .setVisible(WindowInsetsCompat.Type.ime(), keyboard != null)
+                                Insets.of(0, 0, 0, inset))
+                        .setVisible(WindowInsetsCompat.Type.ime(), inset > 0)
                         .build();
         ViewCompat.dispatchApplyWindowInsets(screen, insets);
         layout();
@@ -223,6 +227,7 @@ final class ChatActivityCapture {
                 || !composer.isShown()
                 || list.getAdapter().getItemCount() != 0)
             throw new IllegalStateException("Invalid initial chat layout");
+        live = plan.liveKeyboard ? new LiveKeyboardInput(output.resolve("keyboard"), composer.getEditField()) : null;
     }
 
     private FireworksOverlay findFireworks() {
@@ -267,10 +272,15 @@ final class ChatActivityCapture {
         label.setVisibility(View.VISIBLE);
     }
 
-    private void updateDraft(long ms) throws Exception {
+    private void updateDraft(long ms, int frame) throws Exception {
+        if (live != null && nextDraft < plan.drafts.size()) {
+            var upcoming = plan.drafts.get(nextDraft);
+            if (upcoming.pressFrame() == frame) live.press(upcoming, plan.fps);
+        }
         while (nextDraft < plan.drafts.size() && plan.drafts.get(nextDraft).at() <= ms) {
             var draft = plan.drafts.get(nextDraft++);
-            composer.setFieldText(draft.text(), true, false);
+            if (live != null) live.apply(draft, composer.getCursorPosition());
+            else composer.setFieldText(draft.text(), true, false);
             composer.checkSendButton(false);
             if (composer.getEditField() == null
                     || !draft.text().equals(composer.getEditText().toString())
@@ -345,7 +355,7 @@ final class ChatActivityCapture {
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             clock = ms;
         }
-        updateDraft(ms);
+        updateDraft(ms, n);
         if (nextRow < plan.rows.size() && plan.rows.get(nextRow).firstFrame() == n) arrive(n);
         mark();
         if (nav.getView().isLayoutRequested()) layout();
@@ -373,6 +383,7 @@ final class ChatActivityCapture {
         screen.draw(canvas);
         canvas.restoreToCount(save);
         if (keyboard != null) keyboard.draw(canvas, ms, plan.offset);
+        if (live != null) live.draw(canvas, n, keyboardTop);
         if (stagingLabel != null) {
             canvas.drawRoundRect(248, 4, 472, 44, 20, 20, stagingBackground);
             canvas.drawBitmap(stagingLabel, 266, 8, null);
@@ -467,6 +478,7 @@ final class ChatActivityCapture {
                         .put("assets", plan.media)
                         .put("gifts", gifts)
                         .put("drafts", drafts)
+                        .put("imeCommits", live == null ? 0 : live.finish())
                         .put("initializationMs", (ready - start) / 1000000)
                         .put("captureMs", (done - ready) / 1000000)
                         .put("screen", chat.getClass().getName())

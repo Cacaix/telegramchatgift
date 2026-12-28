@@ -3,6 +3,8 @@
 const $ = (selector) => document.querySelector(selector);
 const tg = window.Telegram?.WebApp;
 const glyphs = {
+  keyboard:
+    "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8",
   camera: "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   plane: "M21 3 2 11l7 3 3 7 9-18z M9 14 21 3",
   undo: "M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-2",
@@ -101,6 +103,8 @@ const sheet = $("#sheet"),
   main = $("main");
 const auth = tg?.initData ? { Authorization: "tma " + tg.initData } : {};
 let telegramGifts = false;
+let liveAvailable = false;
+let previewDrafts = [];
 let draft,
   storeKey,
   gifts = new Map(),
@@ -117,6 +121,9 @@ let clock = 0,
 const sources = new Map(),
   instances = new Map();
 const errorText = {
+  IME_UNAVAILABLE: "На этом рендерере нет FlorisBoard. Выключите клавиатуру и повторите попытку.",
+  KEY_UNAVAILABLE: "Используйте русские или английские буквы, цифры и знаки .,?!:;- без двойных пробелов.",
+  DRAFT_UNDERSAMPLED: "Недостаточно времени на нажатия. Увеличьте паузу перед отправкой.",
   GIFT_REFERENCE: "Проверьте ссылку t.me/nft/… или укажите числовой ID подарка.",
   GIFT_NOT_FOUND: "Telegram не нашёл этот подарок. Проверьте ссылку или номер.",
   GIFT_UNSUPPORTED: "Формат этого подарка пока не поддерживается.",
@@ -247,7 +254,7 @@ function example() {
         id: "thanks",
         senderId: "me",
         kind: "message",
-        text: "Вау! Спасибо ❤️",
+        text: "Вау! Спасибо!",
         atMs: 6500,
         chatTime: "19:01",
       },
@@ -350,18 +357,92 @@ function profileEditor(person, name, me, submit) {
     el("div", "person-fields", field(role, name), status),
   );
 }
+// Match the frame allocation in studio.staging.domain. Never move a send time
+// or rewrite the message to make it fit the keyboard.
+function typingSlots(s) {
+  const fps = s.output.fps;
+  const frame = (ms) => Math.ceil((ms * fps) / 1000);
+  const slots = [];
+  s.events.forEach((e, i) => {
+    if (e.kind !== "message" || e.senderId !== s.selfId) return;
+    const send = frame(e.atMs);
+    const start = Math.max(frame(s.events[i - 1]?.atMs || 0) + 1, send - frame(180 * e.text.length + 160));
+    const span = send - start;
+    const reason = /[^а-яА-ЯёЁa-zA-Z0-9 .,?!:;-]|  /.test(e.text)
+      ? errorText.KEY_UNAVAILABLE
+      : span < 2 * e.text.length
+        ? errorText.DRAFT_UNDERSAMPLED
+        : "";
+    slots.push({ e, start, span, reason });
+  });
+  return slots;
+}
+function setTyping(s, previous) {
+  // Keep the author's exclusions when a scene imported with a subset is edited.
+  const excluded = new Set(
+    previous
+      ? typingSlots(previous)
+          .filter(({ e, reason }) => !reason && !previous.keyboard.replyIds.includes(e.id))
+          .map(({ e }) => e.id)
+      : [],
+  );
+  const ids = typingSlots(s)
+    .filter(({ e, reason }) => !reason && !excluded.has(e.id))
+    .map((slot) => slot.e.id);
+  s.keyboard = ids.length ? { mode: "live", replyIds: ids } : { mode: "off" };
+}
+function drawKeyboard() {
+  const enabled = draft.keyboard.mode === "live";
+  const toggle = $("#keyboardToggle");
+  toggle.hidden = !liveAvailable && !enabled;
+  toggle.setAttribute("aria-checked", String(enabled));
+  const slots = typingSlots(draft);
+  const selected = new Set(draft.keyboard.replyIds);
+  $("#keyboardHint").textContent = !enabled
+    ? "Показывать нажатия в MP4"
+    : !liveAvailable
+      ? "FlorisBoard недоступна на этом рендерере"
+      : "Набор в MP4 · " + selected.size + " из " + slots.length + " исходящих";
+  $(".live-composer").hidden = !enabled;
+  previewDrafts = [];
+  for (const { e, start, span } of slots) {
+    if (!selected.has(e.id)) continue;
+    for (let i = 0; i < e.text.length; i++) {
+      const down = start + Math.floor((i * span) / e.text.length);
+      const end = start + Math.floor(((i + 1) * span) / e.text.length);
+      const release = down + Math.ceil((end - down) / 2);
+      previewDrafts.push({
+        at: Math.floor((release * 1000) / draft.output.fps),
+        text: e.text.slice(0, i + 1),
+      });
+    }
+    previewDrafts.push({ at: e.atMs, text: "" });
+  }
+}
+function toggleKeyboard() {
+  const next = clone(draft);
+  if (next.keyboard.mode === "live") next.keyboard = { mode: "off" };
+  else {
+    setTyping(next);
+    const slots = typingSlots(next);
+    if (next.keyboard.mode === "off") return toast(slots[0]?.reason || "Добавьте исходящее сообщение.");
+    if (slots.length !== next.keyboard.replyIds.length)
+      toast("Реплики без значка клавиатуры появятся сразу.");
+  }
+  commit(next);
+}
 function validate(s) {
   if (
     s?.schema !== "scene.v1" ||
     s.purpose !== "private-demo" ||
-    s.keyboard?.mode !== "off" ||
+    !["off", "live"].includes(s.keyboard?.mode) ||
     s.output?.profile !== "android-xhdpi-dark-v1" ||
     ![24, 30].includes(s.output.fps) ||
     !Array.isArray(s.participants) ||
     s.participants.length !== 2 ||
     !Array.isArray(s.events)
   )
-    throw new Error("Выберите сцену scene.v1 с двумя участниками, private-demo и выключенной клавиатурой.");
+    throw new Error("Выберите сцену scene.v1 с двумя участниками, private-demo и клавиатурой off или live.");
   const validId = (id) => typeof id === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(id);
   const names = new Set(s.participants.map((p) => p.id));
   if (
@@ -426,6 +507,15 @@ function validate(s) {
     throw new Error("Максимальная длина ролика — 120 секунд.");
   if (s.output.durationMs < min + (s.events.at(-1).kind === "gift" ? 220 : 0))
     throw new Error("Увеличьте длительность ролика, чтобы последнее событие попало в кадр.");
+  if (s.keyboard.mode === "live") {
+    const ids = s.keyboard.replyIds;
+    if (!Array.isArray(ids) || !ids.length) throw new Error("Выберите исходящие реплики для набора.");
+    const chosen = typingSlots(s).filter((slot) => ids.includes(slot.e.id));
+    if (chosen.length !== ids.length || chosen.some((slot, i) => slot.e.id !== ids[i]))
+      throw new Error("Проверьте порядок исходящих сообщений для набора.");
+    const skipped = chosen.find((slot) => slot.reason);
+    if (skipped) throw new Error(skipped.reason);
+  }
 }
 function save() {
   try {
@@ -435,7 +525,11 @@ function save() {
     $("#saved").textContent = "Без автосохранения";
   }
 }
-function commit(next) {
+function commit(next, imported = false) {
+  if (!imported && next.keyboard.mode === "live" && draft.keyboard.mode === "live") {
+    setTyping(next, draft);
+    if (next.keyboard.mode === "off") toast("Клавиатура выключена. Нет подходящих исходящих реплик.");
+  }
   validate(next);
   undo.push(draft);
   if (undo.length > 40) undo.shift();
@@ -502,6 +596,7 @@ function drag(handle, row, index) {
 }
 function draw() {
   stop();
+  drawKeyboard();
   $("#undo").disabled = !undo.length;
   $("#redo").disabled = !redo.length;
   $("#export").disabled = false;
@@ -536,6 +631,12 @@ function draw() {
           el("span", "event-text truncate", label),
         ),
       );
+      if (draft.keyboard.replyIds?.includes(e.id)) {
+        const key = icon("keyboard", 16);
+        key.classList.add("typed-message");
+        b.querySelector(".meta").append(key);
+        b.title = "С набором на клавиатуре";
+      }
       line.append(
         handle,
         b,
@@ -709,6 +810,18 @@ reduceMotion.addEventListener("change", () => {
 });
 function seek(ms, reset = false) {
   clock = ms;
+  if (draft.keyboard.mode === "live") {
+    const preview = $("#typingPreview");
+    let text = "";
+    for (const step of previewDrafts) {
+      if (step.at > ms) break;
+      text = step.text;
+    }
+    if (preview.textContent !== text) {
+      preview.textContent = text;
+      preview.scrollLeft = preview.scrollWidth;
+    }
+  }
   const messages = $("#messages");
   if (reset) messages.replaceChildren();
   if (!messages.children.length) messages.append(el("div", "day", prettyDate(draft.chatDate)));
@@ -1363,6 +1476,10 @@ function zoom() {
   backState();
 }
 $("#undo").onclick = () => historyStep(undo, redo);
+$("#keyboardToggle").prepend(icon("keyboard", 24));
+$("#keyboardToggle").onclick = toggleKeyboard;
+$(".live-composer").prepend(icon("keyboard", 21));
+$(".live-composer").append(icon("plane", 18));
 $("#redo").onclick = () => historyStep(redo, undo);
 $("#editTab").onclick = () => tab(false);
 $("#previewTab").onclick = () => tab(true);
@@ -1396,7 +1513,7 @@ $("#import").onchange = async (e) => {
   try {
     if (file.size > 1048576) throw new Error("Выберите JSON размером до 1 МБ.");
     const doc = JSON.parse(await file.text());
-    commit(doc);
+    commit(doc, true);
   } catch (err) {
     showError(
       err instanceof SyntaxError || err instanceof TypeError
@@ -1447,6 +1564,13 @@ async function start() {
     $("#saved").replaceChildren(icon("cloud", 18), "Черновик");
     draw();
     shelf();
+    request("./app/features")
+      .then((response) => response.json())
+      .then((features) => {
+        liveAvailable = features.liveKeyboard === true;
+        drawKeyboard();
+      })
+      .catch(() => {});
     if (!gifts.size) $("#addGift").title = "Каталог пуст";
   } catch (err) {
     $("#startup").hidden = false;

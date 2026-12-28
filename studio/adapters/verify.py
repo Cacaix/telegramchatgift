@@ -98,6 +98,11 @@ def check_observations(stats: dict, snapshot: Snapshot):
         (e["id"], e["localRowId"], e["firstFrame"], e["outgoing"], e["component"]) for e in stats["events"]
     ]
     drafts = [{"atMs": d["atMs"], "cursorUtf16": d["cursorUtf16"]} for d in plan["draftChanges"]]
+    if plan["keyboard"]["mode"] == "live" and (
+        stats.get("imeCommits") != sum("pressFrame" in d for d in plan["draftChanges"])
+        or stats.get("keyboardTop") != 1047
+    ):
+        fail("FlorisBoard не подтвердила нажатия и ввод в поле Telegram.")
     media = [{k: a[k] for k in ("ref", "kind", "files")} for a in plan["assets"]]
     if (
         expected != actual

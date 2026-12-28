@@ -8,8 +8,16 @@ FlorisImeService on Android API 35 under Robolectric. The host connects the serv
 to the focused Android EditText using the view's own InputConnection and forwards
 selection updates. This replaces the Android system binding step for this test.
 The host never assigns the requested string to the field. For each character it
-checks the actual field contents and selection after a simulated touch. This is a
-standalone input test. Telegram's composer and the production API are separate.
+checks the actual field contents and selection after a simulated touch.
+
+The [optional HTTP renderer](../docs/http-api.md#live-keyboard) starts the same
+driver as a warm worker in a separate JVM. Each job gets a private FIFO. The
+worker sends the idle layout followed by the actual committed character and
+its touch states. Telegram commits that character via its own InputConnection
+and verifies the expected prefix. A 112 px transparent margin above the 505 px
+keyboard preserves popups over the composer. The worker resets the editor and
+Russian layout at the end of each scene. The standalone commands below save
+captures to disk independently of Telegram.
 
 Use the pinned checkouts, patches, SDK, JDK and environment described under
 [Reproduction](#reproduction). Run from the patched FlorisBoard checkout. Keep

@@ -51,6 +51,11 @@ class Renderer(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/readyz":
+            self.send_response(getattr(self.server, "status", 200))
+            self.end_headers()
+            self.wfile.write(getattr(self.server, "features", b'{"ready":true}'))
+            return
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b'{"gifts":[{"asset":"star@1","kind":"regular"}]}')
@@ -109,6 +114,18 @@ class MiniAppTests(unittest.TestCase):
         response = link.getresponse()
         self.addCleanup(response.close)
         return response
+
+    def test_live_keyboard_probe_needs_auth_and_an_available_renderer(self):
+        path = "/app/features"
+        self.assertEqual(self.request(path, auth=False).status, 401)
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False})
+        self.api.features = b'{"liveKeyboard":true,"busy":true}'
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": True})
+        self.api.status = 503
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False})
+        self.api.status = 200
+        self.api.features = b"unavailable"
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False})
 
     def test_live_import_requires_a_signed_launch_and_only_accepts_a_reference(self):
         from unittest.mock import Mock

@@ -4,14 +4,16 @@ import base64
 import http.client
 import io
 import json
+import tempfile
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from studio.adapters.live import fragments
+from studio.adapters.live import Capture, fragments
 from studio.errors import Problem
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE, signature
 from studio.http import MAX_BODY, Handler, Service, scene, warmup
@@ -66,7 +68,7 @@ class FragmentTest(unittest.TestCase):
 
 class HTTPLimitsTest(unittest.TestCase):
     def test_existing_scenes_and_warmup(self):
-        for doc in (example(), example("floris"), example("static"), warmup()):
+        for doc in (example(), example("floris"), example("static"), example("live"), warmup()):
             self.assertEqual(scene(canonical(doc)), doc)
 
     def test_profile_photos_and_statuses(self):
@@ -153,6 +155,19 @@ class WireTest(unittest.TestCase):
         self.assertEqual(self.send("/missing").status, 404)
         self.service.ready.set()
         self.assertEqual(json.loads(self.send("/readyz").read()), {"ready": True, "busy": False})
+
+    def test_unavailable_keyboard_rejects_live_without_starting_capture(self):
+        jvm = Mock()
+        jvm.poll.return_value = None
+        with tempfile.TemporaryDirectory() as root:
+            self.service.capture = Capture(None, None, Path(root), jvm)
+            self.service.ready.set()
+            result = self.send(body=canonical(example("live")))
+            self.assertEqual(result.status, 400)
+            self.assertEqual(json.loads(result.read())["code"], "IME_UNAVAILABLE")
+            self.assertEqual(list(Path(root).iterdir()), [])
+            jvm.stdin.write.assert_not_called()
+            self.assertEqual(json.loads(self.send("/readyz").read()), {"ready": True, "busy": False})
 
     def test_import_channel_authenticates_the_actual_packet(self):
         body = canonical({"scene": warmup(), "gifts": {}})

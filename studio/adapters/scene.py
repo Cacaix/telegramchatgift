@@ -67,10 +67,11 @@ def decode_scene(raw: bytes) -> dict:
         if error.validator == "oneOf" and isinstance(error.instance, dict):
             if path == ["keyboard"]:
                 mode = error.instance.get("mode")
-                if mode not in ("static", "replay", "off"):
+                modes = ("off", "static", "replay", "live")
+                if mode not in modes:
                     path.append("mode")
                 else:
-                    branch = ("off", "static", "replay").index(mode)
+                    branch = modes.index(mode)
                     inner = next((e for e in error.context if e.schema_path[0] == branch), None)
                     if inner:
                         path = list(inner.absolute_path)

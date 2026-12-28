@@ -17,6 +17,7 @@ from studio.adapters.files import lock_file
 from studio.adapters.native import NativeHost, _stop, process
 from studio.adapters.verify import OutputVerifier, reference_label
 from studio.errors import Problem
+from studio.wire import canonical
 
 MAX_FRAGMENT = 16 * 1024 * 1024
 
@@ -66,24 +67,71 @@ def fragments(blocks):
 
 
 @contextmanager
+def floris_worker(host, root):
+    """Optional prewarmed IME. It has its own sandbox, classpath and Android resources."""
+    app = Path(os.getenv("STUDIO_FLORIS_APP") or host.root / "floris")
+    if not os.getenv("STUDIO_FLORIS_APP") and not app.is_dir():
+        yield None
+        return
+    temp = root / "floris-tmp"
+    temp.mkdir()
+    command = [
+        host.guard,
+        host.java,
+        "-Xms24m",
+        "-Xmx168m",
+        "-XX:+UseSerialGC",
+        "-XX:ActiveProcessorCount=2",
+        "-XX:TieredStopAtLevel=1",
+        "-Dfile.encoding=UTF-8",
+        "-Djava.awt.headless=true",
+        "-Drobolectric.offline=true",
+        f"-Drobolectric.dependency.dir={host.tc / 'android-runtime'}",
+        f"-Duser.home={temp}",
+        f"-Djava.io.tmpdir={temp}",
+        f"-Dfloris.worker={root}",
+        "-cp",
+        (app / "build/live-typing.classpath").read_text().strip(),
+        "dev.patrickgold.florisboard.host.LiveTypingTest",
+    ]
+    with process(command, stage="render", cwd=app, tmp=temp, stdin=sp.PIPE) as ime:
+        deadline = time.monotonic() + 90
+        while not (root / "floris-ready").exists():
+            if ime.poll() is not None or time.monotonic() > deadline:
+                raise Problem("IME_UNAVAILABLE", "Не удалось запустить FlorisBoard.", stage="render")
+            time.sleep(0.05)
+        try:
+            yield ime
+        finally:
+            ime.stdin.close()
+
+
+@contextmanager
 def runtime(host: NativeHost, media):
     with tempfile.TemporaryDirectory(prefix="telegramchat-jvm-") as directory:
         root = Path(directory).resolve()
         temp = root / "tmp"
         temp.mkdir()
         (root / "label.gray").write_bytes(reference_label().tobytes())
-        with process(
-            host._java_args(root), stage="render", cwd=host.project, tmp=temp, stdin=sp.PIPE
-        ) as jvm:
+        with (
+            process(
+                host._java_args(root), stage="render", cwd=host.project, tmp=temp, stdin=sp.PIPE
+            ) as jvm,
+            floris_worker(host, root) as ime,
+        ):
             try:
-                yield Capture(host, media, root, jvm)
+                yield Capture(host, media, root, jvm, ime)
             finally:
                 jvm.stdin.close()
 
 
 class Capture:
-    def __init__(self, host, media, root, jvm):
+    def __init__(self, host, media, root, jvm, ime=None):
         self.host, self.media, self.root, self.jvm = host, media, root, jvm
+        self.ime = ime
+
+    def running(self):
+        return self.jvm.poll() is None and (self.ime is None or self.ime.poll() is None)
 
     def _check(self, work, deadline):
         if (work / "layout-error.txt").is_file():
@@ -93,7 +141,7 @@ class Capture:
                 event=(work / "layout-error.txt").read_text(),
                 stage="render",
             )
-        if self.jvm.poll() is not None:
+        if not self.running():
             raise Problem("RENDER_FAILED", "Исполнитель остановлен.", stage="render")
         if time.monotonic() >= deadline:
             raise Problem("STAGE_TIMEOUT", "Истекло время отрисовки.", stage="render")
@@ -123,15 +171,28 @@ class Capture:
         work.mkdir()
         try:
             document = plan.read()
+            live = document["keyboard"]["mode"] == "live"
+            if live and self.ime is None:
+                raise Problem(
+                    "IME_UNAVAILABLE", "FlorisBoard не подключена к этому рендереру.", field="/keyboard"
+                )
             inputs = work / "input"
             inputs.mkdir()
             (inputs / "plan.json").write_bytes(plan.data)
             (media if media is not None else self.media).stage(document, inputs / "assets")
             os.mkfifo(work / "frames", mode=0o600)
+            if live:
+                replies = set(document["keyboard"]["replyIds"])
+                texts = [e["text"] for e in document["events"] if e["id"] in replies]
+                (inputs / "live.json").write_bytes(canonical(texts))
+                os.mkfifo(work / "keyboard", mode=0o600)
             command = self.host._encoder_args(None, document["output"]["fps"], fifo=work / "frames")
             deadline = time.monotonic() + self.host.timeout
             try:
                 with process(command, stage="encode", cwd=work, tmp=work, stdout=sp.PIPE) as encoder:
+                    if live:
+                        self.ime.stdin.write(f"{work.name}\n".encode("ascii"))
+                        self.ime.stdin.flush()
                     self.jvm.stdin.write(f"{work.name} {plan.sha}\n".encode("ascii"))
                     self.jvm.stdin.flush()
                     with (work / "video.mp4").open("xb") as video:
@@ -146,6 +207,8 @@ class Capture:
                 # The renderer may be blocked opening or writing the per-request FIFO.
                 # Killing it also prevents a partially applied dialog from leaking.
                 _stop(self.jvm)
+                if self.ime is not None:
+                    _stop(self.ime)
                 raise
         finally:
             shutil.rmtree(work)

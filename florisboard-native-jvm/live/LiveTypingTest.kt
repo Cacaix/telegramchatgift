@@ -10,6 +10,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import dev.patrickgold.florisboard.FlorisApplication
@@ -20,6 +21,8 @@ import dev.patrickgold.florisboard.ime.text.key.KeyCode
 import dev.patrickgold.florisboard.ime.text.keyboard.TextKeyboard
 import dev.patrickgold.florisboard.lib.FlorisLocale
 import java.io.File
+import java.io.DataOutputStream
+import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import org.json.JSONArray
@@ -34,7 +37,8 @@ import org.robolectric.util.ReflectionHelpers
 class LiveTypingTest : HostKeyboardCaptureTest() {
     companion object {
         @JvmStatic fun main(args: Array<String>) {
-            val result = JUnitCore().run(Request.method(LiveTypingTest::class.java, "typeThroughIme"))
+            val method = if (System.getProperty("floris.worker") == null) "typeThroughIme" else "serve"
+            val result = JUnitCore().run(Request.method(LiveTypingTest::class.java, method))
             result.failures.forEach { System.err.println(it.trace) }
             exitProcess(if (result.wasSuccessful() && result.runCount == 1) 0 else 1)
         }
@@ -51,6 +55,9 @@ class LiveTypingTest : HostKeyboardCaptureTest() {
     private lateinit var ime: FlorisImeService
     private var frameTop = 0
     private var taps = 0
+    private var layer: View? = null
+    private val packet = ArrayList<ByteBuffer>()
+    private var used = 0
 
     private fun measure(stage: String) {
         val memory = JSONObject()
@@ -70,6 +77,22 @@ class LiveTypingTest : HostKeyboardCaptureTest() {
     @Test fun typeThroughIme() {
         val text = System.`in`.bufferedReader(Charsets.UTF_8).readText()
         require(text.isNotEmpty() && text.length <= 4096) { "Expected 1..4096 UTF-16 units on stdin" }
+        withKeyboard(text.any { it.lowercaseChar() in 'a'..'z' }) {
+            frame("idle")
+            measure("ready")
+            typeMessage(text) { index ->
+                if (index == 0) measure("firstCharacter")
+            }
+            measure("typed")
+            val trace = JSONObject().put("schema", "floris-live.v1").put("verified", true)
+                .put("text", field.text.toString()).put("taps", taps).put("frames", frames)
+                .put("width", image.width).put("height", image.height).put("measurements", measurements)
+            File(output, "trace.json").writeText(trace.toString(2))
+            println("Verified ${text.length} UTF-16 units via $taps pointer taps. $measurements")
+        }
+    }
+
+    private fun withKeyboard(english: Boolean, block: () -> Unit) {
         measure("android")
         runCapture(full = true) {
             check(manager.inputEventDispatcher.keyEventReceiver === manager)
@@ -78,41 +101,99 @@ class LiveTypingTest : HostKeyboardCaptureTest() {
             ime = controller.get()
             try {
                 attachField()
-                if (text.any { it.lowercaseChar() in 'a'..'z' }) {
+                if (english) {
                     val types = app.subtypeManager.value
                     types.addSubtype(requireNotNull(types.getSubtypePresetForLocale(FlorisLocale.from("en"))).toSubtype())
                     compose.waitUntil(5000L) { types.subtypesFlow.value.size == 2 }
                 }
                 syncKeyboard()
-                frame("idle")
-                measure("ready")
-                for ((i, ch) in text.withIndex()) {
-                    val base = when (ch) {
-                        'ё' -> 'е'
-                        'Ё' -> 'Е'
-                        'ъ' -> 'ь'
-                        'Ъ' -> 'Ь'
-                        else -> ch
-                    }
-                    selectKey(base, i)
-                    tap(base.code, alternate = ch.takeIf { it != base })
-                    compose.runOnIdle {
-                        check(field.text.toString() == text.substring(0, i + 1)) { "IME text diverged at index $i" }
-                        check(field.selectionStart == i + 1 && field.selectionEnd == i + 1)
-                    }
-                    if (i == 0) measure("firstCharacter")
-                }
-                measure("typed")
-                val trace = JSONObject().put("schema", "floris-live.v1").put("verified", true)
-                    .put("text", field.text.toString()).put("taps", taps).put("frames", frames)
-                    .put("width", image.width).put("height", image.height).put("measurements", measurements)
-                File(output, "trace.json").writeText(trace.toString(2))
-                println("Verified ${text.length} UTF-16 units via $taps pointer taps. $measurements")
+                block()
             } finally {
                 ime.onFinishInputView(true)
                 ime.onFinishInput()
                 controller.destroy()
                 if (::image.isInitialized) image.recycle()
+            }
+        }
+    }
+
+    private fun typeMessage(text: String, onCommit: (Int) -> Unit) {
+        for ((i, ch) in text.withIndex()) {
+            val base = when (ch) {
+                'ё' -> 'е'
+                'Ё' -> 'Е'
+                'ъ' -> 'ь'
+                'Ъ' -> 'Ь'
+                else -> ch
+            }
+            selectKey(base, i)
+            tap(base.code, alternate = ch.takeIf { it != base })
+            compose.runOnIdle {
+                check(field.text.toString() == text.substring(0, i + 1)) { "IME text diverged at index $i" }
+                check(field.selectionStart == i + 1 && field.selectionEnd == i + 1)
+            }
+            onCommit(i)
+        }
+    }
+
+    private fun resetEditor(newScene: Boolean) {
+        compose.runOnIdle {
+            ime.onFinishInputView(true)
+            ime.onFinishInput()
+            field.text.clear()
+            val info = EditorInfo()
+            val connection = requireNotNull(field.onCreateInputConnection(info))
+            ReflectionHelpers.setField(ime, "mStartedInputConnection", connection)
+            ime.onStartInput(info, false)
+            ime.onStartInputView(info, false)
+        }
+        val types = app.subtypeManager.value
+        if (newScene && types.activeSubtype.primaryLocale.language != "ru") {
+            types.switchToSubtypeById(types.subtypesFlow.value.first { it.primaryLocale.language == "ru" }.id)
+            compose.waitUntil(5000L) { types.activeSubtype.primaryLocale.language == "ru" }
+        }
+        syncKeyboard()
+        check(field.text.isEmpty() && field.selectionStart == 0)
+    }
+
+    // Both JVMs use API 35 native ARGB_8888 on the same host. Only the current
+    // character is buffered. The writer never blocks while a key is held down.
+    private fun flushPacket(out: DataOutputStream, code: Int) {
+        check(used in 1..10)
+        out.writeInt(code)
+        out.writeInt(used)
+        for (i in 0 until used) out.write(packet[i].array())
+        used = 0
+    }
+
+    @Test fun serve() {
+        val base = File(requireNotNull(System.getProperty("floris.worker"))).canonicalFile
+        withKeyboard(true) {
+            val content = compose.activity.findViewById<FrameLayout>(android.R.id.content)
+            layer = content.getChildAt(1)
+            check(image.width == 720 && image.height == 617)
+            frame("idle")
+            check(image.getPixel(0, 0) ushr 24 == 0 && image.getPixel(0, 120) ushr 24 == 255)
+            used = 0
+            check(File(base, "floris-ready").createNewFile())
+            val commands = System.`in`.bufferedReader(Charsets.US_ASCII)
+            while (true) {
+                val name = commands.readLine() ?: break
+                require(name.matches(Regex("[0-9a-f]{32}")))
+                val work = File(base, name)
+                val texts = JSONArray(File(work, "input/live.json").readText())
+                DataOutputStream(File(work, "keyboard").outputStream()).use { out ->
+                    out.writeInt(0x464c0100)
+                    frame("idle")
+                    flushPacket(out, 0)
+                    for (n in 0 until texts.length()) {
+                        if (n > 0) resetEditor(false)
+                        typeMessage(texts.getString(n)) { i -> flushPacket(out, field.text[i].code) }
+                    }
+                    // Finish each scene with the same empty Russian layout as at startup.
+                    resetEditor(true)
+                    out.writeInt(-1)
+                }
             }
         }
     }
@@ -228,6 +309,21 @@ class LiveTypingTest : HostKeyboardCaptureTest() {
     }
 
     private fun frame(event: String, code: Int? = null) {
+        val view = layer
+        if (view != null) {
+            compose.runOnIdle {
+                val pos = IntArray(2)
+                view.getLocationInWindow(pos)
+                image.eraseColor(Color.TRANSPARENT)
+                val canvas = Canvas(image)
+                canvas.translate(pos[0].toFloat(), (pos[1] - frameTop).toFloat())
+                view.draw(canvas)
+            }
+            check(used < 10)
+            if (used == packet.size) packet.add(ByteBuffer.allocate(image.byteCount))
+            image.copyPixelsToBuffer(packet[used++].apply { clear() })
+            return
+        }
         val name = "frame-%04d.png".format(frames.length())
         compose.runOnIdle {
             val canvas = Canvas(image)
