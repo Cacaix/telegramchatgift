@@ -150,11 +150,13 @@ class Capture:
         with selectors.DefaultSelector() as selector:
             selector.register(encoder.stdout, selectors.EVENT_READ)
             while True:
+                data = os.read(encoder.stdout.fileno(), 65536) if selector.select(0.1) else None
+                # A layout error can close the FIFO while we wait. Check the renderer
+                # before interpreting FFmpeg's empty trailer as a damaged MP4.
                 self._check(work, deadline)
-                if selector.select(0.1):
-                    data = os.read(encoder.stdout.fileno(), 65536)
-                    if not data:
-                        break
+                if data == b"":
+                    break
+                if data:
                     yield data
         while encoder.poll() is None or not (work / "done").exists():
             self._check(work, deadline)

@@ -66,6 +66,27 @@ class FragmentTest(unittest.TestCase):
             with self.subTest(stream=bad), self.assertRaises(Problem):
                 list(fragments([bad]))
 
+    def test_layout_failure_during_pipe_read_precedes_the_empty_mp4_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            jvm = Mock()
+            jvm.poll.return_value = None
+            capture = Capture(None, None, work, jvm)
+
+            def empty_video(*_):
+                # The renderer reports the clipped row, closes its FIFO and wakes up FFmpeg.
+                (work / "layout-error.txt").write_text("first")
+                return INIT + INDEX
+
+            with (
+                patch("studio.adapters.live.selectors.DefaultSelector"),
+                patch("studio.adapters.live.os.read", side_effect=empty_video),
+                self.assertRaises(Problem) as failure,
+            ):
+                list(fragments(capture._read(Mock(), work, float("inf"))))
+            self.assertEqual(failure.exception.code, "LAYOUT_OVERFLOW")
+            self.assertEqual(failure.exception.event, "first")
+
     def test_completed_capture_does_not_restart_the_workers_on_verification_error(self):
         with tempfile.TemporaryDirectory() as root:
             host, jvm, ime = Mock(), Mock(), Mock()
