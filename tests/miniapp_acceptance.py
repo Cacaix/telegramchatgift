@@ -48,7 +48,7 @@ class MiniAppLive(unittest.TestCase):
             )
         )
         features = json.loads(self.request("/app/features").read())
-        name = "live" if features["liveKeyboard"] else "minimal"
+        name = "live-gift" if features["liveKeyboard"] else "minimal"
         scene = json.loads(Path(f"docs/examples/{name}.scene.json").read_bytes())
         scene["output"]["fps"] = 24
         route = "/app/exports"
@@ -96,9 +96,45 @@ class MiniAppLive(unittest.TestCase):
             )
             self.assertEqual(int(decoded.stdout), job["frames"])
             self.assertEqual(job["frames"], scene["output"]["durationMs"] * 24 // 1000)
+            if name == "live-gift":
+                self.check_scrolled_header(data)
         finally:
             for item in self.gateway.downloads.items.values():
                 item.path.unlink(missing_ok=True)
+
+    def check_scrolled_header(self, video):
+        # With the IME open, a gift pushes the date past the header while the first
+        # text is still visible. The final message then scrolls that first row away.
+        width, height = 720, 256
+        raw = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                "pipe:0",
+                "-vf",
+                "select='eq(n,96)+eq(n,192)',crop=720:256:0:0",
+                "-vsync",
+                "0",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ],
+            input=video,
+            capture_output=True,
+            timeout=90,
+            check=True,
+        ).stdout
+        self.assertEqual(len(raw), 2 * width * height)
+        first = Image.frombytes("L", (width, height), raw[: width * height])
+        last = Image.frombytes("L", (width, height), raw[width * height :])
+        # Count bright lettering, with headroom for animated confetti and H.264 variation.
+        self.assertGreater(sum(first.crop((45, 205, 520, 240)).histogram()[175:]), 2000)
+        self.assertLess(sum(first.crop((255, 182, 460, 200)).histogram()[180:]), 500)
+        self.assertLess(sum(last.crop((265, 45, 455, 56)).histogram()[52:]), 80)
 
     def test_telegram_preview_and_verified_download(self):
         self.gateway = self.enterContext(

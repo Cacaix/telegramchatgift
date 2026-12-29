@@ -59,6 +59,8 @@ final class ChatActivityCapture {
     private final RecyclerListView list;
     private final ChatActivityEnterView composer;
     private final FireworksOverlay fireworks;
+    private final ChatActionCell floatingDate;
+    private final Rect conversation = new Rect();
     private final KeyboardLayerInput keyboard;
     private final LiveKeyboardInput live;
     private final Path output;
@@ -166,6 +168,7 @@ final class ChatActivityCapture {
             throw new IllegalStateException("Missing attached Telegram chat");
         chat.openedInstantly();
         fireworks = findFireworks();
+        floatingDate = findFloatingDate();
         list = chat.getChatListView();
         if (!(list.getAdapter() instanceof ChatActivity.ChatActivityAdapter))
             throw new IllegalStateException("Wrong chat adapter");
@@ -235,6 +238,28 @@ final class ChatActivityCapture {
             if (screen.getChildAt(i) instanceof FireworksOverlay overlay) return overlay;
         }
         throw new IllegalStateException("Missing ChatActivity fireworks overlay");
+    }
+
+    private ChatActionCell findFloatingDate() {
+        for (int i = 0; i < screen.getChildCount(); i++) {
+            if (screen.getChildAt(i) instanceof ChatActionCell cell && cell.isFloating())
+                return cell;
+        }
+        throw new IllegalStateException("Missing ChatActivity floating date");
+    }
+
+    private void constrainConversation() {
+        // In the software capture the transparent action bar has no device glass blur.
+        // Clip the native list in its own coordinates, also when the composer grows.
+        list.getLocationInWindow(coordinates);
+        int listY = coordinates[1];
+        int top = Math.max(SYSTEM_BAR + AndroidUtilities.dp(56), chat.getActionBar().getBottom());
+        composer.getLocationInWindow(coordinates);
+        conversation.set(0, origin[1] + top - listY, list.getWidth(), coordinates[1] - listY);
+        list.setClipBounds(conversation);
+        // There is no manual scrolling in a capture. Keep the real inline date row
+        // and suppress only the second, sticky date that can land on the first bubble.
+        if (floatingDate.getAlpha() != 0f) floatingDate.setAlpha(0f);
     }
 
     private void celebrateGift() {
@@ -379,6 +404,7 @@ final class ChatActivityCapture {
                 photo.setImageBitmap(avatar);
             }
         }
+        constrainConversation();
         int save = canvas.save();
         screen.draw(canvas);
         canvas.restoreToCount(save);

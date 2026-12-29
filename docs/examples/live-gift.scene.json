@@ -1,0 +1,19 @@
+{
+  "schema": "scene.v1",
+  "id": "live-surprise",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "selfId": "me",
+  "participants": [
+    { "id": "peer", "name": "Мира", "status": "online" },
+    { "id": "me", "name": "Саша" }
+  ],
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 30, "durationMs": 9000 },
+  "keyboard": { "mode": "live", "replyIds": ["reply", "thanks"] },
+  "events": [
+    { "id": "first", "kind": "message", "senderId": "peer", "atMs": 0, "chatTime": "19:00", "text": "У меня для тебя сюрприз!" },
+    { "id": "reply", "kind": "message", "senderId": "me", "atMs": 1500, "chatTime": "19:00", "text": "Интересно, какой?" },
+    { "id": "surprise", "kind": "gift", "senderId": "peer", "atMs": 3000, "chatTime": "19:01", "asset": "love-heart@1", "caption": "Для тебя, с любовью!" },
+    { "id": "thanks", "kind": "message", "senderId": "me", "atMs": 6500, "chatTime": "19:01", "text": "Вау! Спасибо!" }
+  ]
+}
