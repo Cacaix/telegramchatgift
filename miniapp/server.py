@@ -15,9 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+from miniapp.exports import Exports, request_render
 from miniapp.telegram_gifts import GiftError, TelegramGifts
 from miniapp.telegram_gifts import item as gift_item
-from studio.gift_transport import GIFT_REF, INTERNAL_PATH, SIGNATURE
+from studio.gift_transport import GIFT_REF
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -34,6 +35,7 @@ FILES = {
 }
 ASSET = re.compile(r"[a-z][a-z0-9_-]{0,63}@[1-9][0-9]{0,63}")
 DOWNLOAD = re.compile(r"/downloads/([a-f0-9]{48})\.mp4")
+CANCEL = re.compile(r"/app/exports/([a-f0-9]{32})/cancel")
 MAX_VIDEO = int(os.getenv("MINIAPP_VIDEO_MIB", "96")) * 1024 * 1024
 MAX_SAVED = int(os.getenv("MINIAPP_CACHE_MIB", "240")) * 1024 * 1024
 if not 0 < MAX_VIDEO <= MAX_SAVED:
@@ -200,6 +202,7 @@ class Downloads:
             ):
                 self.items.pop(next(iter(self.items))).path.unlink(missing_ok=True)
             self.items[key] = Download(time.monotonic() + 600, path, owner)
+            return self.items[key].deadline
 
     def open(self, key, owner=None):
         self.reap()
@@ -234,16 +237,18 @@ class Gateway(ThreadingHTTPServer):
             raise ValueError("STUDIO_API must point to the internal HTTP renderer")
         self.downloads = Downloads()
         self.slot = threading.Lock()
+        self.exports = Exports(self, MAX_VIDEO)
         self.delivery_slot = threading.Lock()
         super().__init__(address, Handler)
 
     def service_actions(self):
         self.downloads.reap()
+        self.exports.reap()
 
     def upstream(self):
         return http.client.HTTPConnection(self.api.hostname, self.api.port or 80, timeout=300)
 
-    def live_keyboard(self):
+    def features(self):
         # The catalog and editing must remain available when the renderer is offline.
         conn = self.upstream()
         conn.timeout = 3
@@ -251,15 +256,20 @@ class Gateway(ThreadingHTTPServer):
             conn.request("GET", "/readyz")
             with conn.getresponse() as response:
                 status = json.loads(response.read(4096))
-                return (
-                    response.status == 200
-                    and isinstance(status, dict)
-                    and status.get("liveKeyboard") is True
-                )
-        except (OSError, ValueError, http.client.HTTPException):
-            return False
+                if isinstance(status, dict):
+                    if response.status == 503 and status.get("ready") is False:
+                        return {"renderer": "warming", "liveKeyboard": False}
+                    if response.status == 200 and status.get("ready") is True:
+                        busy = status.get("busy") is True or self.slot.locked()
+                        return {
+                            "renderer": "busy" if busy else "ready",
+                            "liveKeyboard": status.get("liveKeyboard") is True,
+                        }
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            pass
         finally:
             conn.close()
+        return {"renderer": "offline", "liveKeyboard": False}
 
     def manifest(self, ref):
         if not ASSET.fullmatch(ref):
@@ -448,7 +458,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             imports = self.server.imports
             if path == "/app/features":
-                return self.reply(200, {"liveKeyboard": self.server.live_keyboard()})
+                return self.reply(200, self.server.features())
+            if path == "/app/exports":
+                return self.reply(200, {"exports": self.server.exports.recent(uid)})
             if path == "/app/telegram-gifts" and imports:
                 return self.reply(200, {"gifts": imports.query(uid)})
             if path == "/app/catalog":
@@ -493,7 +505,9 @@ class Handler(BaseHTTPRequestHandler):
         imports = self.server.imports
         importing = self.path == "/app/telegram-gifts" and imports is not None
         sending = self.path == "/app/send-video" and self.server.token
-        if self.path != "/app/render" and not importing and not sending:
+        exporting = self.path == "/app/exports"
+        cancelling = CANCEL.fullmatch(self.path)
+        if self.path != "/app/render" and not any((exporting, cancelling, importing, sending)):
             return self.reply(404, {"code": "NOT_FOUND"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"code": "CONTENT_TYPE"})
@@ -508,6 +522,13 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(lengths[0]))
         if len(body) != int(lengths[0]):
             return self.reply(400, {"code": "BAD_INPUT"})
+        if cancelling:
+            if body.strip() != b"{}":
+                return self.reply(400, {"code": "BAD_INPUT"})
+            status = self.server.exports.cancel(uid, cancelling[1])
+            if not status:
+                return self.reply(404, {"code": "NOT_FOUND"})
+            return self.reply(200, status)
         if sending:
             return self.send_video(uid, body)
         if importing:
@@ -529,22 +550,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(503, {"code": "NOT_READY"})
         if not self.server.slot.acquire(blocking=False):
             return self.reply(429, {"code": "WORKER_BUSY"})
+        handed_off = False
         try:
-            self.render(uid, body, imports.packet(uid, body) if imports else None)
+            packet = imports.packet(uid, body) if imports else None
+            if exporting:
+                try:
+                    job = self.server.exports.start(uid, body, packet)
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    return self.reply(400, {"code": "BAD_INPUT"})
+                except RuntimeError:
+                    return self.reply(503, {"code": "NOT_READY"})
+                handed_off = True
+                return self.reply(202, job)
+            self.render(uid, body, packet)
         except GiftError as exc:
             self.reply(exc.status, {"code": exc.code})
         finally:
-            self.server.slot.release()
+            if not handed_off:
+                self.server.slot.release()
 
     def render(self, uid, body, packet=None):
         conn = self.server.upstream()
         started = False
         saved = None
         try:
-            headers = {"Content-Type": "application/json"}
-            if packet:
-                body, headers[SIGNATURE] = packet
-            conn.request("POST", INTERNAL_PATH if packet else "/v1/render", body, headers)
+            request_render(conn, body, packet)
             with conn.getresponse() as response:
                 if response.status != 200:
                     return self.reply(response.status, response.read(65536))

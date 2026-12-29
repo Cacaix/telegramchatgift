@@ -118,14 +118,15 @@ class MiniAppTests(unittest.TestCase):
     def test_live_keyboard_probe_needs_auth_and_an_available_renderer(self):
         path = "/app/features"
         self.assertEqual(self.request(path, auth=False).status, 401)
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False})
-        self.api.features = b'{"liveKeyboard":true,"busy":true}'
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": True})
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "ready"})
+        self.api.features = b'{"ready":true,"liveKeyboard":true,"busy":true}'
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": True, "renderer": "busy"})
         self.api.status = 503
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False})
+        self.api.features = b'{"ready":false}'
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "warming"})
         self.api.status = 200
         self.api.features = b"unavailable"
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False})
+        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "offline"})
 
     def test_live_import_requires_a_signed_launch_and_only_accepts_a_reference(self):
         from unittest.mock import Mock

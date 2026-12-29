@@ -1,0 +1,222 @@
+"""Exercise background exports without contacting Telegram or starting the Android runtime."""
+
+import http.client
+import io
+import json
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
+
+from miniapp.exports import ExportError, copy_video
+from miniapp.server import Gateway
+from studio.gift_transport import INTERNAL_PATH, SIGNATURE
+from tests.test_miniapp import SITE, TOKEN, serve, signed
+
+
+def box(name, data=b""):
+    return (len(data) + 8).to_bytes(4, "big") + name + data
+
+
+def fragment(count):
+    run = box(b"trun", bytes(4) + count.to_bytes(4, "big"))
+    return box(b"moof", box(b"traf", run)) + box(b"mdat", b"video-trun-frames")
+
+
+INIT = box(b"ftyp") + box(b"moov")
+VIDEO = INIT + fragment(3) + fragment(3) + box(b"mfra")
+SCENE = b'{"output":{"durationMs":250,"fps":24}}'
+ROUTE = "/app/exports"
+
+
+class FragmentTests(unittest.TestCase):
+    def test_counts_only_whole_samples_and_accepts_optional_trailer(self):
+        for data in (VIDEO, VIDEO[:-8]):
+            out = io.BytesIO()
+            counts = []
+            size = copy_video(io.BytesIO(data), out, 2048, 6, lambda n, _, seen=counts: seen.append(n))
+            self.assertEqual(size, len(data))
+            self.assertEqual(counts, [3, 6])
+            self.assertEqual(out.getvalue(), data)
+
+    def test_rejects_missing_invalid_and_excess_samples_before_publish(self):
+        for data in (
+            b"",
+            VIDEO[:4],
+            VIDEO[:-9],
+            VIDEO + b"bad",
+            INIT + fragment(0),
+            INIT + fragment(7),
+            INIT + box(b"moof", b"bad"),
+            INIT + box(b"mdat", b"wrong"),
+            INIT + box(b"moof", b"x" * 65537),
+            INIT + fragment(6) + fragment(1),
+        ):
+            with self.subTest(length=len(data)), self.assertRaises(ExportError):
+                copy_video(io.BytesIO(data), io.BytesIO(), 100000, 6, Mock())
+        with self.assertRaises(ExportError) as error:
+            copy_video(io.BytesIO(VIDEO), io.BytesIO(), len(VIDEO) - 1, 6, Mock())
+        self.assertEqual(error.exception.code, "VIDEO_LIMIT")
+
+
+class VideoRenderer(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.server.data = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.route = self.path
+        self.server.signature = self.headers.get(SIGNATURE)
+        self.server.authorization = self.headers.get("Authorization")
+        mode = self.server.mode
+        if mode == "reject":
+            self.send_response(422)
+            self.end_headers()
+            self.wfile.write(b'{"code":"LAYOUT_OVERFLOW","eventId":"long","message":"private text"}')
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        try:
+            # HTTP chunk boundaries deliberately straddle the MP4 headers.
+            for block in (VIDEO[:3], VIDEO[3:17], VIDEO[17:]):
+                self.wfile.write(f"{len(block):x}\r\n".encode() + block + b"\r\n")
+            if mode == "hold":
+                self.server.proceed.wait(4)
+            if mode != "truncate":
+                self.wfile.write(b"0\r\n\r\n")
+        except ConnectionError:
+            pass
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.api = self.enterContext(serve(ThreadingHTTPServer(("127.0.0.1", 0), VideoRenderer)))
+        self.api.mode = "normal"
+        self.api.proceed = threading.Event()
+        self.gateway = self.enterContext(
+            serve(
+                Gateway(
+                    ("127.0.0.1", 0),
+                    f"http://127.0.0.1:{self.api.server_port}",
+                    self.root,
+                    TOKEN,
+                    SITE,
+                    [25, 26],
+                    prefix="/telegramchat",
+                )
+            )
+        )
+        self.addCleanup(self.cleanup_files)
+
+    def cleanup_files(self):
+        self.api.proceed.set()
+        with self.gateway.slot:
+            for item in self.gateway.downloads.items.values():
+                item.path.unlink(missing_ok=True)
+
+    def request(self, path=ROUTE, body=None, uid=25, expected=200, **extra):
+        link = http.client.HTTPConnection(*self.gateway.server_address, timeout=4)
+        headers = {"Host": "studio.example.org", "Content-Type": "application/json", **extra}
+        if uid:
+            headers["Authorization"] = "tma " + signed(uid)
+        try:
+            link.request("GET" if body is None else "POST", path, body, headers)
+            response = link.getresponse()
+            data = response.read()
+            self.assertEqual(response.status, expected, data)
+            return json.loads(data) if "json" in response.getheader("Content-Type") else data
+        finally:
+            link.close()
+
+    def wait_for(self, state):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            job = self.request()["exports"][0]
+            if job["status"] == state:
+                return job
+            time.sleep(0.01)
+        self.fail(f"Expected {state}, got {job}")
+
+    def test_disconnect_resume_verified_download_and_expiration(self):
+        self.api.mode = "hold"
+        pending = self.request(body=SCENE, expected=202)
+        self.assertEqual(pending["status"], "preparing")
+        self.assertNotIn("downloadUrl", pending)
+        verifying = self.wait_for("verifying")
+        self.assertEqual(verifying["frames"], 6)
+        self.assertNotIn("downloadUrl", verifying)
+        self.assertFalse(self.gateway.downloads.items)
+        self.assertEqual(self.request(uid=26), {"exports": []})
+        self.request(body=SCENE, expected=429)
+        self.request("/app/render", SCENE, expected=429)
+        self.api.proceed.set()
+        job = self.wait_for("ready")
+        self.assertEqual(job["id"], pending["id"])
+        self.assertEqual(job["bytes"], len(VIDEO))
+        self.assertIsNone(self.api.authorization)
+        self.assertTrue(job["downloadUrl"].startswith(SITE + "/telegramchat/downloads/"))
+        path = urlsplit(job["downloadUrl"]).path.removeprefix("/telegramchat")
+        self.assertEqual(self.request(path, uid=None), VIDEO)
+        self.assertEqual(self.request(path, uid=None, Range="bytes=0-7", expected=206), VIDEO[:8])
+        self.assertEqual(self.request(uid=26), {"exports": []})
+        with patch("time.monotonic", return_value=time.monotonic() + 601):
+            self.assertEqual(self.request(), {"exports": []})
+            self.request(path, uid=None, expected=404)
+
+    def test_cancel_only_by_owner_and_no_leaked_slot_or_file(self):
+        self.api.mode = "hold"
+        job = self.request(body=SCENE, expected=202)
+        path = f"{ROUTE}/{job['id']}/cancel"
+        self.wait_for("verifying")
+        self.request(path, b"{}", uid=None, expected=401)
+        self.request(path, b"{}", uid=26, expected=404)
+        self.request(path, b'{"uid":"25"}', expected=400)
+        self.assertEqual(self.request(path, b"{}")["status"], "cancelling")
+        self.wait_for("cancelled")
+        self.assertFalse(self.gateway.downloads.items)
+        self.assertEqual(self.request(path, b"{}")["status"], "cancelled")
+        self.api.proceed.set()
+        self.request(body=SCENE, expected=202)
+        self.wait_for("ready")
+
+    def test_no_partial_results_or_private_details_in_history(self):
+        for mode, code in (("truncate", "VIDEO_INTERRUPTED"), ("reject", "LAYOUT_OVERFLOW")):
+            self.api.mode = mode
+            self.request(body=SCENE, expected=202)
+            job = self.wait_for("failed")
+            self.assertEqual(job["code"], code)
+            self.assertNotIn("downloadUrl", job)
+            self.assertNotIn("private text", str(job))
+            self.assertFalse(self.gateway.downloads.items)
+        self.assertEqual(job["eventId"], "long")
+
+    def test_request_validation_and_auth(self):
+        self.request(uid=None, expected=401)
+        self.request(body=SCENE, uid=None, expected=401)
+        self.request(body=SCENE, uid=98, expected=403)
+        self.request(body=SCENE, Origin="https://elsewhere.example", expected=403)
+        for data in (b"[]", b"{}", b"bad", SCENE.replace(b"250", b"true"), SCENE.replace(b"24", b"60")):
+            self.request(body=data, expected=400)
+            self.assertFalse(self.gateway.slot.locked())
+        self.assertEqual(self.request(), {"exports": []})
+
+    def test_import_uses_same_signed_render_channel_and_eviction(self):
+        self.gateway.imports = Mock()
+        self.gateway.imports.packet.return_value = (b"signed-packet", "signature")
+        with patch("miniapp.server.MAX_SAVED", len(VIDEO)):
+            for _ in range(2):
+                self.request(body=SCENE, expected=202)
+                self.wait_for("ready")
+            self.assertEqual(len(self.request()["exports"]), 1)
+        self.gateway.imports.packet.assert_called_with("25", SCENE)
+        self.assertEqual(self.api.route, INTERNAL_PATH)
+        self.assertEqual(self.api.signature, "signature")
+        self.assertEqual(self.api.data, b"signed-packet")
+        self.assertIsNone(self.api.authorization)
