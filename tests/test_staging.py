@@ -9,14 +9,18 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from studio.adapters.catalog import LocalMedia
 from studio.adapters.demo import demo_materials
-from studio.adapters.scene import decode_scene, read_scene
+from studio.adapters.scene import decode_scene, read_scene, scene_schema
+from studio.adapters.verify import check_label, check_stream, reference_label
 from studio.cli import main
 from studio.errors import Problem
 from studio.media.application import Catalog
 from studio.staging.application import emoji_keys, prepare
 from studio.staging.domain import first_frame, freeze_scenario
+from studio.video import DEVICES, FPS, viewport
 from studio.wire import Snapshot, canonical
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +57,7 @@ class StageTest(unittest.TestCase):
             self.assertEqual(e.exception.field, field)
 
     def test_live_keyboard_keeps_send_frames_and_presses_every_character(self):
-        for fps in (24, 30):
+        for fps in FPS:
             doc = example("live")
             doc["output"]["fps"] = fps
             plan = self.plan(doc)
@@ -79,7 +83,7 @@ class StageTest(unittest.TestCase):
             self.assertIsNone(next(changes, None))
 
     def test_live_emoji_keys_are_atomic_and_advance_android_cursor(self):
-        for fps in (24, 30):
+        for fps in FPS:
             doc = example("live")
             doc["output"]["fps"] = fps
             keys = ["Я", " ", "👌", "👍🏽", "🇷🇺", "❤️", "👩‍💻", "1️⃣", "👨‍👩‍👧‍👦", "A", "❤", "🥹", "!"]
@@ -100,14 +104,14 @@ class StageTest(unittest.TestCase):
             self.assertLess(previous, first_frame(3500, fps))
 
     def test_live_complex_emoji_use_two_frames_each_at_the_limit(self):
-        for fps in (24, 30):
+        for fps in FPS:
             doc = example("live")
             doc["output"]["fps"] = fps
             doc["keyboard"]["replyIds"] = ["hello"]
             row = doc["events"][1]
-            row.update(text="👩🏾‍💻🏳️‍🌈👨‍👩‍👧‍👦1️⃣", atMs=8000 // fps + 1)
+            row.update(text="👩🏾‍💻🏳️‍🌈👨‍👩‍👧‍👦1️⃣" * 2, atMs=16000 // fps + 1)
             changes = self.plan(doc)["draftChanges"]
-            self.assertEqual([step.get("pressFrame") for step in changes], [1, 3, 5, 7, None])
+            self.assertEqual([step.get("pressFrame") for step in changes], [*range(1, 16, 2), None])
             row["atMs"] -= 1
             self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/1/atMs")
 
@@ -244,8 +248,121 @@ class StageTest(unittest.TestCase):
         self.problem({**scene, "chatDate": "01/02/2025"}, "BAD_INPUT", "/chatDate")
         self.plan({**scene, "chatDate": "2038-01-18"})
 
+    def test_portrait_profiles_and_legacy_defaults(self):
+        properties = scene_schema()["properties"]["output"]["properties"]
+        self.assertEqual(properties["device"]["enum"], list(DEVICES))
+        self.assertEqual(properties["fps"]["enum"], list(FPS))
+        self.assertEqual(len(DEVICES), 24)
+        self.assertEqual(len({d.name for d in DEVICES.values()}), len(DEVICES))
+        self.assertEqual(
+            {(d.width, d.height) for d in DEVICES.values()},
+            {
+                (720, 1600),
+                (1320, 2868),
+                (1206, 2622),
+                (1290, 2796),
+                (1179, 2556),
+                (1170, 2532),
+                (828, 1792),
+                (750, 1334),
+            },
+        )
+        scene = example()
+        legacy = self.plan(scene)
+        self.assertEqual(legacy["label"], "ПОСТАНОВКА")
+        self.assertTrue(legacy["checks"]["labelEveryFrame"])
+        self.assertEqual(viewport(DEVICES["original"], "off"), (720, 1600))
+        self.assertFalse(any("typingFromMs" in e for e in legacy["events"]))
+        for key, device in DEVICES.items():
+            scene["output"].update(device=key, fps=60, showLabel=False)
+            plan = self.plan(scene)
+            out = plan["output"]
+            self.assertEqual((out["width"], out["height"]), (device.width, device.height))
+            self.assertLessEqual(
+                abs(out.get("layoutHeight", 1600) - 720 * device.height / device.width), 0.5
+            )
+            self.assertEqual(plan["frameCount"], 180)
+            self.assertEqual(plan["label"], "")
+            self.assertFalse(plan["checks"]["labelEveryFrame"])
+
+    def test_short_screen_with_keyboard_leaves_room_for_gifts(self):
+        for name in ("live", "static", "floris"):
+            doc = example(name)
+            doc["output"].update(device="iphone-se-2", fps=60)
+            out = self.plan(doc)["output"]
+            self.assertEqual((out["layoutWidth"], out["layoutHeight"]), (1024, 1821))
+            self.assertEqual((out["width"], out["height"]), (750, 1334))
+
+    def test_peer_typing_leaves_insertions_and_outgoing_messages_alone(self):
+        doc = example("iphone")
+        self.assertEqual([e.get("typingFromMs") for e in self.plan(doc)["events"]], [None, 900, None])
+        doc["output"]["typingMs"] = 10000
+        self.assertEqual([e.get("typingFromMs") for e in self.plan(doc)["events"]], [None, 250, None])
+        doc["selfId"] = "mira"
+        self.assertEqual([e.get("typingFromMs") for e in self.plan(doc)["events"]], [None, None, 2950])
+        doc["events"][0]["atMs"] = 75
+        self.assertEqual(self.plan(doc)["events"][0]["typingFromMs"], 0)
+        doc["events"][2]["atMs"] = 2950
+        self.assertNotIn("typingFromMs", self.plan(doc)["events"][2])
+        doc = example("floris")
+        doc["output"]["typingMs"] = 10000
+        for e in self.plan(doc)["events"]:
+            if e["kind"] == "gift":
+                self.assertNotIn("typingFromMs", e)
+        doc = example()
+        doc["participants"][1]["status"] = "typing"
+        self.assertEqual(self.plan(doc)["participants"][1]["status"], "typing")
+
+    def test_invalid_export_settings_are_rejected_before_capture(self):
+        for name, value in [
+            ("device", "phone"),
+            ("device", 1),
+            ("width", 99999),
+            ("fps", 120),
+            ("showLabel", 1),
+            ("evenWidth", "yes"),
+            ("typingMs", -1),
+            ("typingMs", True),
+            ("typingMs", 10001),
+        ]:
+            doc = example()
+            doc["output"][name] = value
+            self.problem(doc, "BAD_INPUT")
+
+    def test_hidden_label_is_checked_at_both_native_locations(self):
+        ref = reference_label()
+        for width in (720, 1024):
+            for point in [(216, 108), (width // 2 - 94, 8)]:
+                frame = Image.new("RGB", (width, 1600), "#192632")
+                check_label(frame, ref, 0, visible=False, legacy=False, presence=False)
+                frame.paste(ref, point)
+                for presence in (False, True):
+                    with self.assertRaises(Problem) as e:
+                        check_label(frame, ref, 0, visible=False, legacy=False, presence=presence)
+                    self.assertEqual(e.exception.code, "LABEL_UNEXPECTED")
+
+    def test_video_dimensions_and_fps_must_match_the_selected_model(self):
+        plan = self.plan(example("iphone"))
+        stream = {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 1320,
+            "height": 2868,
+            "avg_frame_rate": "60/1",
+            "r_frame_rate": "60/1",
+        }
+        probe = {"streams": [stream], "format": {"duration": "5.5", "format_name": "mp4"}}
+        self.assertEqual(check_stream(probe, plan)["fps"], 60)
+        for changes in (
+            {"width": 720, "height": 1600},
+            {"avg_frame_rate": "30/1"},
+            {"height": 1320, "width": 2868},
+        ):
+            with self.assertRaises(Problem):
+                check_stream({**probe, "streams": [{**stream, **changes}]}, plan)
+
     def test_exact_grid(self):
-        for fps in (24, 30):
+        for fps in FPS:
             for ms in (*range(1100), 65_535, 2_147_483_647):
                 k = first_frame(ms, fps)
                 self.assertLessEqual(ms, k * 1000 // fps)
@@ -344,7 +461,9 @@ class StageTest(unittest.TestCase):
             self.assertNotIn(str(d).encode(), plans[0].data)
 
     def test_no_infrastructure_imports_in_domain(self):
-        for file in (ROOT / "studio").glob("*/domain.py"):
+        # Video presets are also consumed by the Mini App. Apply the same purity
+        # checks to this shared value module as to the domain that imports it.
+        for file in [*(ROOT / "studio").glob("*/domain.py"), ROOT / "studio/video.py"]:
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Attribute):
                     self.assertNotIn(node.attr, {"now", "today", "utcnow"})
@@ -375,4 +494,7 @@ class StageTest(unittest.TestCase):
                     )
                     self.assertFalse(name.startswith("studio.adapters"))
                     if name.startswith("studio."):
-                        self.assertIn(name, {"studio.errors", "studio.wire"})
+                        shared = {"studio.errors", "studio.wire"}
+                        if file.parent.name == "staging":
+                            shared.add("studio.video")
+                        self.assertIn(name, shared)

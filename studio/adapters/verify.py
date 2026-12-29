@@ -41,7 +41,8 @@ def reference_label(*, legacy=False) -> Image.Image:
 
 
 def label_error(frame: Image.Image, ref: Image.Image, *, legacy=False, presence=False) -> float:
-    box = (266, 8, 454, 40) if presence else LABEL_BOX
+    center = frame.width // 2
+    box = (center - 94, 8, center + 94, 40) if presence else LABEL_BOX
     actual = frame.crop(LEGACY_BOX if legacy else box).convert("L")
     # Compare each letter band as well as the entire subtitle. A replacement
     # colored bar, blank frame or an erased part of the text must not pass.
@@ -49,18 +50,32 @@ def label_error(frame: Image.Image, ref: Image.Image, *, legacy=False, presence=
     return max(ImageStat.Stat(diff.crop((x, 0, x + 16, 32))).mean[0] for x in range(0, 173, 12))
 
 
+def check_label(frame, ref, index, *, visible, legacy, presence):
+    error = label_error(frame, ref, legacy=legacy, presence=presence)
+    if visible:
+        if error > 14:
+            fail(f"В кадре {index} не подтверждена пометка «ПОСТАНОВКА».", "LABEL_MISSING")
+        return error
+    # Hidden is an explicit choice. Detect a leaked stamp in either of its
+    # locations, including a subtitle restored by the native view mid-animation.
+    if error <= 14 or label_error(frame, ref, presence=not presence) <= 14:
+        fail(f"В кадре {index} осталась скрытая пометка «ПОСТАНОВКА».", "LABEL_UNEXPECTED")
+    return 0
+
+
 def check_stream(probe, plan):
     try:
         tracks = probe["streams"]
         video = tracks[0]
-        fps = plan["output"]["fps"]
+        output = plan["output"]
+        fps = output["fps"]
         duration = Fraction(probe["format"]["duration"])
         expected = Fraction(plan["frameCount"], fps)
         ok = (
             len(tracks) == 1
             and video["codec_name"] == "h264"
             and video["codec_type"] == "video"
-            and (video["width"], video["height"]) == (720, 1600)
+            and (video["width"], video["height"]) == (output["width"], output["height"])
             and Fraction(video["avg_frame_rate"]) == fps
             and Fraction(video["r_frame_rate"]) == fps
             and "mp4" in probe["format"]["format_name"].split(",")
@@ -72,8 +87,8 @@ def check_stream(probe, plan):
         fail("Видеодорожки, частота, размер или длительность расходятся с планом.")
     return {
         "container": "mp4",
-        "width": 720,
-        "height": 1600,
+        "width": output["width"],
+        "height": output["height"],
         "codec": "h264",
         "fps": fps,
         "durationMs": round(duration * 1000),
@@ -81,9 +96,14 @@ def check_stream(probe, plan):
     }
 
 
+def _viewport(output):
+    return output.get("layoutWidth", 720), output.get("layoutHeight", 1600)
+
+
 def check_observations(stats: dict, snapshot: Snapshot):
     plan = snapshot.read()
     rows = plan["events"]
+    width, height = _viewport(plan["output"])
     expected = [
         (
             e["id"],
@@ -100,7 +120,7 @@ def check_observations(stats: dict, snapshot: Snapshot):
     drafts = [{"atMs": d["atMs"], "cursorUtf16": d["cursorUtf16"]} for d in plan["draftChanges"]]
     if plan["keyboard"]["mode"] == "live" and (
         stats.get("imeCommits") != sum("pressFrame" in d for d in plan["draftChanges"])
-        or stats.get("keyboardTop") != 1047
+        or stats.get("keyboardTop") != height - (width * 505 + 360) // 720 - 48
     ):
         fail("FlorisBoard не подтвердила нажатия и ввод в поле Telegram.")
     media = [{k: a[k] for k in ("ref", "kind", "files")} for a in plan["assets"]]
@@ -125,7 +145,7 @@ def check_observations(stats: dict, snapshot: Snapshot):
             or stats["rootView"] != "org.telegram.ui.ChatActivity$ChatActivityFragmentView"
             or stats["adapter"] != "org.telegram.ui.ChatActivity$ChatActivityAdapter"
             or stats["chatDate"] != plan["chatDate"]
-            or not 0 < stats["composerBottom"] <= stats["keyboardTop"] <= 1600
+            or not 0 < stats["composerBottom"] <= stats["keyboardTop"] <= height
             or len(samples) != len(rows)
             or any(type(n) is not int or n < 1 for n in samples)
         ):
@@ -164,7 +184,7 @@ class Motion:
     def observe(self, frame, image):
         for name, sample in self.by_frame.get(frame, ()):
             x, y, w, h = (sample[k] for k in ("x", "y", "w", "h"))
-            if x < 0 or y < 0 or min(w, h) < 24 or x + w > 720 or y + h > 1600:
+            if x < 0 or y < 0 or min(w, h) < 24 or x + w > image.width or y + h > image.height:
                 fail("Область модели вне кадра.")
             actual = (
                 image.crop((x, y, x + w, y + h)).resize((24, 24), Image.Resampling.BILINEAR).convert("L")
@@ -205,6 +225,9 @@ def _contact_indices(plan):
     goals = {0, count - 1}
     for e in plan["events"]:
         goals.add(min(count - 1, e["firstFrame"] + (fps * 3 + 9) // 10))
+        if "typingFromMs" in e:
+            start = (e["typingFromMs"] * fps + 999) // 1000
+            goals.add((start + e["firstFrame"]) // 2)
         if e["kind"] == "gift":
             goals.add(min(count - 1, e["firstFrame"] + fps // 8))
     for d in plan["draftChanges"]:
@@ -216,8 +239,8 @@ def _contact_indices(plan):
     return ordered
 
 
-def _frames(stream, timeout):
-    size = 720 * 1600 * 3
+def _frames(stream, timeout, width, height):
+    size = width * height * 3
     deadline = time.monotonic() + timeout
     with selectors.DefaultSelector() as selector:
         selector.register(stream, selectors.EVENT_READ)
@@ -233,7 +256,7 @@ def _frames(stream, timeout):
                         fail("Декодирован неполный кадр.")
                     return
                 data.extend(chunk)
-            yield Image.frombytes("RGB", (720, 1600), bytes(data))
+            yield Image.frombytes("RGB", (width, height), bytes(data))
 
 
 class OutputVerifier:
@@ -246,8 +269,13 @@ class OutputVerifier:
         file = folder / "video.mp4"
         tmp = folder.parent
         legacy = plan["compiler"] == "studio-1.0"
+        output = plan["output"]
+        width, height = _viewport(output)
         label = reference_label(legacy=legacy)
-        presence = any(p.get("status") and p["id"] != plan["selfId"] for p in plan.get("participants", []))
+        visible = output.get("showLabel", True)
+        presence = bool(output.get("typingMs")) or any(
+            p.get("status") and p["id"] != plan["selfId"] for p in plan.get("participants", [])
+        )
         try:
             check_observations(observations, snapshot)
             motion = Motion(observations, plan)
@@ -273,10 +301,15 @@ class OutputVerifier:
             video = check_stream(json.loads(probe.stdout), plan)
             goals = _contact_indices(plan)
             columns = min(len(goals), 4)
+            thumb = round(216 * height / width)
+            row_height = thumb + 26
             sheet = Image.new(
-                "RGB", (columns * 216, ((len(goals) + columns - 1) // columns) * 506), "#101722"
+                "RGB", (columns * 216, ((len(goals) + columns - 1) // columns) * row_height), "#101722"
             )
             draw = ImageDraw.Draw(sheet)
+            # Compare labels and artwork in Telegram's logical coordinates, after
+            # checking that the actual encoded track has the exact selected size.
+            scale = ["-vf", f"scale={width}:{height}:flags=area"] if video["width"] != width else []
             command = [
                 self.host.guard,
                 self.host.ffmpeg,
@@ -290,6 +323,7 @@ class OutputVerifier:
                 file,
                 "-map",
                 "0:v:0",
+                *scale,
                 "-vsync",
                 "0",
                 "-f",
@@ -303,23 +337,28 @@ class OutputVerifier:
             with process(
                 command, stage="verify", cwd=folder, tmp=tmp, stdout=sp.PIPE, inherited=(lease,)
             ) as decoder:
-                for i, frame in enumerate(_frames(decoder.stdout, self.host.timeout)):
-                    value = label_error(frame, label, legacy=legacy, presence=presence)
-                    if value > 14:
-                        fail(f"В кадре {i} не подтверждена пометка «ПОСТАНОВКА».", "LABEL_MISSING")
+                for i, frame in enumerate(
+                    _frames(decoder.stdout, self.host.render_timeout(output), width, height)
+                ):
+                    value = check_label(frame, label, i, visible=visible, legacy=legacy, presence=presence)
                     peak = max(value, peak)
                     motion.observe(i, frame)
                     if contact and i in goals:
                         k = goals.index(i)
-                        x, y = k % columns * 216, k // columns * 506
-                        sheet.paste(frame.resize((216, 480), Image.Resampling.LANCZOS), (x, y))
-                        draw.text((x + 8, y + 485), f"#{i}   {i * 1000 // video['fps']} ms", fill="white")
+                        x, y = k % columns * 216, k // columns * row_height
+                        sheet.paste(
+                            frame.resize((216, thumb), Image.Resampling.LANCZOS),
+                            (x, y),
+                        )
+                        draw.text(
+                            (x + 8, y + thumb + 5), f"#{i}   {i * 1000 // video['fps']} ms", fill="white"
+                        )
                     count += 1
                 if decoder.wait(timeout=10) or count != plan["frameCount"]:
                     fail("Число декодированных кадров не соответствует плану.")
             result = {
                 "video": {**video, "frames": count},
-                "labelFrames": count,
+                "labelFrames": count if visible else 0,
                 "labelPeakMilli": round(peak * 1000),
                 "giftMotion": motion.finish(),
                 "contactFrames": goals,

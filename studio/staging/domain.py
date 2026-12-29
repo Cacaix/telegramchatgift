@@ -7,6 +7,7 @@ from datetime import date
 import regex
 
 from studio.errors import Problem
+from studio.video import DEVICES, viewport
 from studio.wire import Snapshot
 
 ENTER_MS = 250
@@ -249,10 +250,22 @@ def compile_plan(revision: Snapshot, bundle: Snapshot, emoji: frozenset[str] = f
     drafts, samples = _keyboard(scene, by_ref.get(scene["keyboard"].get("asset")), emoji)
     output = scene["output"]
     fps = output["fps"]
+    device = DEVICES[output.get("device", "original")].for_export(output.get("evenWidth", False))
+    show_label = output.get("showLabel", True)
+    width, height = viewport(device, scene["keyboard"]["mode"])
     events = [
         {**e, "localRowId": i + 1, "firstFrame": first_frame(e["atMs"], fps)}
         for i, e in enumerate(scene["events"])
     ]
+    # A typing interval cannot cover an earlier insertion or a gift. Only the
+    # participant on the other side of the current perspective can be typing.
+    lead = output.get("typingMs", 0)
+    if lead:
+        earliest = 0
+        for row in events:
+            if row["kind"] == "message" and row["senderId"] != scene["selfId"] and row["atMs"] > earliest:
+                row["typingFromMs"] = max(earliest, row["atMs"] - lead)
+            earliest = row["atMs"] + ENTER_MS
     return Snapshot.freeze(
         {
             "schema": "render-plan.v1",
@@ -264,8 +277,17 @@ def compile_plan(revision: Snapshot, bundle: Snapshot, emoji: frozenset[str] = f
             "purpose": scene["purpose"],
             "participants": scene["participants"],
             "selfId": scene["selfId"],
-            "label": LABEL,
-            "output": {**output, "width": 720, "height": 1600, "codec": "h264", "audioStreams": 0},
+            "label": LABEL if show_label else "",
+            "output": {
+                **output,
+                "width": device.width,
+                "height": device.height,
+                **(
+                    {"layoutWidth": width, "layoutHeight": height} if (width, height) != (720, 1600) else {}
+                ),
+                "codec": "h264",
+                "audioStreams": 0,
+            },
             "frameCount": first_frame(output["durationMs"], fps),
             "enterMs": ENTER_MS,
             "events": events,
@@ -273,6 +295,6 @@ def compile_plan(revision: Snapshot, bundle: Snapshot, emoji: frozenset[str] = f
             "draftChanges": drafts,
             "keyboardFrames": samples,
             "assets": assets,
-            "checks": {"labelEveryFrame": True, "minMotionSamples": MOTION_SAMPLES},
+            "checks": {"labelEveryFrame": show_label, "minMotionSamples": MOTION_SAMPLES},
         }
     )

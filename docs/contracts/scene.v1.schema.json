@@ -23,7 +23,7 @@
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "name": { "$ref": "#/$defs/text" },
-          "status": { "enum": ["online", "demo", "recently", "long_ago", "very_long_ago"] },
+          "status": { "enum": ["online", "typing", "demo", "recently", "long_ago", "very_long_ago"] },
           "avatar": {
             "type": "string",
             "maxLength": 174787,
@@ -39,7 +39,27 @@
       "required": ["profile", "fps", "durationMs"],
       "properties": {
         "profile": { "const": "android-xhdpi-dark-v1" },
-        "fps": { "enum": [24, 30] },
+        "device": {
+          "enum": [
+            "original", "iphone-17-pro-max", "iphone-17-pro", "iphone-17",
+            "iphone-16-pro-max", "iphone-16-pro", "iphone-16-plus", "iphone-16", "iphone-16e",
+            "iphone-15-pro-max", "iphone-15-pro", "iphone-15-plus", "iphone-15",
+            "iphone-14-pro-max", "iphone-14-pro", "iphone-14",
+            "iphone-13-pro", "iphone-13", "iphone-12-pro", "iphone-12",
+            "iphone-11", "iphone-xr", "iphone-se-3", "iphone-se-2"
+          ],
+          "default": "original"
+        },
+        "fps": { "enum": [24, 30, 60] },
+        "evenWidth": {
+          "type": "boolean", "default": false,
+          "description": "Увеличить нечётную ширину на один пиксель для совместимости с H.264 4:2:0."
+        },
+        "showLabel": { "type": "boolean", "default": true },
+        "typingMs": {
+          "type": "integer", "minimum": 0, "maximum": 10000, "default": 0,
+          "description": "Сколько миллисекунд показывать «печатает» перед входящим текстом. Ноль отключает автоматический статус."
+        },
         "durationMs": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
       }
     },

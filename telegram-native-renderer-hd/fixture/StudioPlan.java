@@ -23,7 +23,7 @@ import org.telegram.ui.Components.RLottieNative;
 /** A sealed, local input for the Android adapter. No catalog lookup or timing policy here. */
 final class StudioPlan {
     record Row(String id, int localId, long at, int firstFrame, boolean outgoing,
-               int date, String text, String asset, String caption) {}
+               int date, String text, String asset, String caption, long typingFrom) {}
     record Draft(long at, String text, int pressFrame) {}
 
     final List<Row> rows = new ArrayList<>();
@@ -32,9 +32,9 @@ final class StudioPlan {
     private final Map<String,String> manifests = new HashMap<>();
     final Path root;
     final String hash, selfName, otherName, otherStatus, otherAvatar, keyboardManifest, chatDate;
-    final int fps, frameCount, offset, enterMs;
+    final int fps, frameCount, offset, enterMs, width, height, layoutWidth, layoutHeight;
     final long durationMs;
-    final boolean liveKeyboard;
+    final boolean liveKeyboard, showLabel, autoTyping;
     final JSONArray observed = new JSONArray();
     final JSONArray media = new JSONArray();
 
@@ -59,15 +59,25 @@ final class StudioPlan {
         JSONObject plan = new JSONObject(new String(raw, StandardCharsets.UTF_8));
         JSONObject output = plan.getJSONObject("output");
         fps = output.getInt("fps");
+        width = output.getInt("width");
+        height = output.getInt("height");
+        require(width >= 720 && width <= 1320 && height >= 1334 && height <= 2868,
+            "Unsupported portrait size");
+        layoutWidth = output.optInt("layoutWidth", 720);
+        layoutHeight = output.optInt("layoutHeight", 1600);
+        showLabel = output.optBoolean("showLabel", true);
+        autoTyping = output.optInt("typingMs", 0) > 0;
         durationMs = output.getLong("durationMs");
         frameCount = plan.getInt("frameCount");
         enterMs = plan.getInt("enterMs");
         require("render-plan.v1".equals(plan.getString("schema"))
             && "studio-1.1".equals(plan.getString("compiler"))
-            && "ПОСТАНОВКА".equals(plan.getString("label"))
+            && (showLabel ? "ПОСТАНОВКА" : "").equals(plan.getString("label"))
+            && showLabel == plan.getJSONObject("checks").getBoolean("labelEveryFrame")
             && "android-xhdpi-dark-v1".equals(output.getString("profile"))
-            && output.getInt("width") == 720 && output.getInt("height") == 1600
-            && enterMs == 250 && (fps == 24 || fps == 30)
+            && layoutWidth >= 720 && layoutWidth <= 1024 && layoutHeight >= 1280 && layoutHeight <= 1822
+            && Math.abs(width * layoutHeight - height * layoutWidth) <= height / 2
+            && enterMs == 250 && (fps == 24 || fps == 30 || fps == 60)
             && frameCount == (durationMs * fps + 999) / 1000, "Incompatible plan");
         JSONArray assets = plan.getJSONArray("assets");
         for (int i = 0; i < assets.length(); i++) {
@@ -98,6 +108,7 @@ final class StudioPlan {
         otherStatus = switch (other.optString("status", "")) {
             case "" -> "";
             case "online" -> "в сети";
+            case "typing" -> "печатает";
             case "demo" -> "демонстрация";
             case "recently" -> "был недавно";
             case "long_ago" -> "был давно";
@@ -129,7 +140,8 @@ final class StudioPlan {
             require(e.getInt("localRowId") == i+1 && (at*fps+999)/1000 == first && first < frameCount
                 && (i == 0 || at >= rows.get(i-1).at()+250), "Invalid row ordering");
             rows.add(new Row(e.getString("id"), i+1, at, first, e.getString("senderId").equals(self),
-                timestamp, e.optString("text", ""), e.optString("asset", ""), e.optString("caption", "")));
+                timestamp, e.optString("text", ""), e.optString("asset", ""), e.optString("caption", ""),
+                e.optLong("typingFromMs", -1)));
         }
         require(!rows.isEmpty(), "Empty plan");
     }
@@ -193,13 +205,17 @@ final class StudioPlan {
             return f.getFloat(cell);
         }
 
-        void observe(Bitmap bitmap, float rowTop, int frame, int clipTop, int bottom) throws Exception {
+        void observe(Bitmap bitmap, StudioPlan plan, float rowTop, int frame, int clipTop, int bottom)
+                throws Exception {
             if (samples.length() >= 32 || (samples.length() >= 6 && frame-lastSample < 2)) return;
             int x = Math.round(receiver.getImageX()+translation("starGiftLayoutX"));
             int y = Math.round(rowTop+receiver.getImageY()+translation("starGiftLayoutY"));
             int w = Math.round(receiver.getImageWidth()), h = Math.round(receiver.getImageHeight());
-            if (w<24 || h<24 || y<clipTop || y+h>bottom || x<0 || x+w>bitmap.getWidth()) return;
-            mini.drawBitmap(bitmap,new Rect(x,y,x+w,y+h),new Rect(0,0,24,24),filter);
+            if (w<24 || h<24 || y<clipTop || y+h>bottom || x<0 || x+w>plan.layoutWidth) return;
+            float sx = bitmap.getWidth() / (float)plan.layoutWidth;
+            float sy = bitmap.getHeight() / (float)plan.layoutHeight;
+            Rect area = new Rect(Math.round(x*sx), Math.round(y*sy), Math.round((x+w)*sx), Math.round((y+h)*sy));
+            mini.drawBitmap(bitmap, area, new Rect(0,0,24,24), filter);
             int[] rgb=new int[24*24];
             thumb.getPixels(rgb,0,24,0,0,24,24);
             byte[] luma=new byte[rgb.length];

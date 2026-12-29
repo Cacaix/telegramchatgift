@@ -211,13 +211,21 @@ class NativeHost:
             "org.telegram.renderer.NativeRenderTest",
         ]
 
-    def _encoder_args(self, video: Path | None, fps: int, *, fifo: Path | None = None):
+    def render_timeout(self, spec: dict) -> float:
+        # Keep the existing limit for ordinary jobs. A full two minutes at
+        # 1320x2868/60 can contain over six times as many pixels as 720x1600/30.
+        pixels = spec["width"] * spec["height"] * spec["fps"] * spec["durationMs"]
+        baseline = 720 * 1600 * 30 * 120_000
+        return self.timeout * min(7, max(1, pixels / baseline))
+
+    def _encoder_args(self, video: Path | None, spec: dict, *, fifo: Path | None = None):
+        width, height, fps = spec["width"], spec["height"], spec["fps"]
         output = (
             [
                 "-tune",
                 "zerolatency",
                 "-g",
-                str(fps),
+                str(fps * (3 if width > 720 else 1)),
                 "-movflags",
                 "+empty_moov+default_base_moof",
                 "-frag_duration",
@@ -245,7 +253,7 @@ class NativeHost:
             "-pixel_format",
             "bgra",
             "-video_size",
-            "720x1600",
+            f"{width}x{height}",
             "-framerate",
             str(fps),
             "-i",
@@ -260,14 +268,16 @@ class NativeHost:
             "-threads",
             "2",
             "-pix_fmt",
-            "yuv420p",
+            # H.264 4:2:0 needs even dimensions. Keep all 1179 columns of the original.
+            "yuv444p" if width % 2 else "yuv420p",
             *output,
         ]
 
     def render(self, plan: Snapshot, work: Path, lease: int) -> dict:
         import fcntl
 
-        if plan.read()["keyboard"]["mode"] == "live":
+        document = plan.read()
+        if document["keyboard"]["mode"] == "live":
             raise Problem(
                 "IME_UNAVAILABLE", "Для живого ввода используйте HTTP API с FlorisBoard.", field="/keyboard"
             )
@@ -278,7 +288,7 @@ class NativeHost:
         (work / "input" / "plan.json").write_bytes(plan.data)
         (work / "bundle").mkdir()
         video = work / "bundle/video.mp4"
-        command = self._encoder_args(video, plan.read()["output"]["fps"])
+        command = self._encoder_args(video, document["output"])
         r, w = os.pipe()
         start = time.monotonic()
         try:
@@ -294,7 +304,9 @@ class NativeHost:
                 ) as renderer:
                     os.close(w)
                     w = -1
-                    stats = self._wait(renderer, encoder, work, start, plan.sha)
+                    stats = self._wait(
+                        renderer, encoder, work, start, plan.sha, self.render_timeout(document["output"])
+                    )
                     stats["pipeCapacityBytes"] = pipe_bytes
                     return stats
         finally:
@@ -302,7 +314,7 @@ class NativeHost:
                 if fd >= 0:
                     os.close(fd)
 
-    def _wait(self, renderer, encoder, work, start, sha):
+    def _wait(self, renderer, encoder, work, start, sha, timeout):
         rendered_at = None
         jvm_peak = encoder_peak = 0
         while True:
@@ -339,7 +351,7 @@ class NativeHost:
                 )
             if render_rc == 0 and encode_rc == 0:
                 break
-            if time.monotonic() - start >= self.timeout:
+            if time.monotonic() - start >= timeout:
                 raise Problem(
                     "STAGE_TIMEOUT",
                     "Истекло время выполнения.",

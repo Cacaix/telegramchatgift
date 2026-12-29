@@ -142,6 +142,24 @@ class NativeAcceptance(unittest.TestCase):
                 elif name == "floris24":
                     self.assertEqual(receipt["observations"]["events"][6]["firstFrame"], 158)
 
+    def test_device_export_and_optional_label_survive_reverification(self):
+        result = self.invoke("render", EXAMPLES / "iphone.scene.json", "--key", "iphone")[-1]
+        receipt = json.loads(Path(result["paths"]["receipt"]).read_bytes())
+        checks = receipt["checks"]
+        video = checks["video"]
+        self.assertEqual((video["width"], video["height"], video["fps"]), (1320, 2868, 60))
+        self.assertEqual(video["frames"], 330)
+        self.assertEqual(checks["labelFrames"], 0)
+        self.assertEqual([e["firstFrame"] for e in receipt["observations"]["events"]], [0, 162, 267])
+        self.assertTrue(all(receipt["observations"]["animationSamples"]))
+        plan = Snapshot((self.root / "plans" / (result["planDigest"] + ".json")).read_bytes())
+        folder = Path(result["paths"]["video"]).parent
+        with lock_file(self.root / "verify-device") as lease:
+            repeat = OutputVerifier(self.host).verify(
+                folder, plan, receipt["observations"], lease, contact=False
+            )
+        self.assertEqual(repeat, checks)
+
     def test_custom_date_and_grouped_messages(self):
         scene = example()
         scene["chatDate"] = "2024-02-29"

@@ -9,6 +9,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Looper;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -56,7 +57,7 @@ import java.util.concurrent.TimeUnit;
  * The real Telegram navigation stack owns the fragment, list, cells, composer and item animator.
  */
 final class ChatActivityCapture {
-    private static final int WIDTH = 720, HEIGHT = 1600, SYSTEM_BAR = 48;
+    private static final int SYSTEM_BAR = 48, ACTIVE_COLOR = 0xff6ab3f3;
     private final StudioPlan plan;
     private final INavigationLayout nav;
     private final ChatActivity chat;
@@ -68,9 +69,13 @@ final class ChatActivityCapture {
     private final KeyboardLayerInput keyboard;
     private final LiveKeyboardInput live;
     private final Path output;
-    private final Bitmap pixels = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
-    private final Canvas canvas = new Canvas(pixels);
-    private final ByteBuffer raw = ByteBuffer.allocate(pixels.getByteCount());
+    private final Bitmap pixels;
+    private final Canvas canvas;
+    private final ByteBuffer raw;
+    private final Paint dots = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final int subtitleColor;
+    private long typingSince = -1;
     private final Map<Integer, RecordingGiftInput> materials = new HashMap<>();
     private final JSONArray drafts = new JSONArray();
     private final int[] motion;
@@ -155,16 +160,23 @@ final class ChatActivityCapture {
 
     private ChatActivityCapture(Activity ctx, StudioPlan plan) throws Exception {
         this.plan = plan;
-        if (!"bgra".equals(rawFormat) || pixels.getRowBytes() != WIDTH * 4)
+        // Measure the conversation at Telegram's density, then let Canvas rasterize
+        // text and shapes directly into the selected device's full-size bitmap.
+        pixels = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888);
+        canvas = new Canvas(pixels);
+        canvas.scale(plan.width / (float) plan.layoutWidth, plan.height / (float) plan.layoutHeight);
+        raw = ByteBuffer.allocate(pixels.getByteCount());
+        dots.setColor(ACTIVE_COLOR);
+        if (!"bgra".equals(rawFormat) || pixels.getRowBytes() != plan.width * 4)
             throw new IllegalStateException("Unexpected bitmap format");
         this.motion = new int[plan.rows.size()];
         output = Path.of(System.getProperty("renderer.output"));
         keyboard =
                 KeyboardLayerInput.load(
-                        plan.root, plan.keyboardManifest, WIDTH, HEIGHT, SYSTEM_BAR);
-        int inset = plan.liveKeyboard ? LiveKeyboardInput.HEIGHT + SYSTEM_BAR :
+                        plan.root, plan.keyboardManifest, plan.layoutWidth, plan.layoutHeight, SYSTEM_BAR);
+        int inset = plan.liveKeyboard ? LiveKeyboardInput.height(plan.layoutWidth) + SYSTEM_BAR :
                 keyboard == null ? 0 : keyboard.openInset;
-        keyboardTop = HEIGHT - Math.max(SYSTEM_BAR, inset);
+        keyboardTop = plan.layoutHeight - Math.max(SYSTEM_BAR, inset);
         prepareEmoji(plan);
         for (var row : plan.rows)
             if (!row.asset().isEmpty()) {
@@ -176,7 +188,9 @@ final class ChatActivityCapture {
         args.putLong("user_id", NativeRenderTest.OTHER);
         nav = INavigationLayout.newLayout(ctx, false);
         nav.setFragmentStack(new ArrayList<>());
-        ctx.setContentView(nav.getView());
+        // Choreographer remeasures the attached tree on vsync. Keep the parent
+        // at the same logical height as layout(), including during insertion.
+        ctx.setContentView(nav.getView(), new ViewGroup.LayoutParams(plan.layoutWidth, plan.layoutHeight));
         // Suppress Telegram's first-run voice tutorial in this isolated profile.
         // Otherwise it covers the first card and depends on the number of earlier jobs.
         HintsController.Hint.RoundHint2.doNotShowAgain();
@@ -206,6 +220,9 @@ final class ChatActivityCapture {
         View empty = list.getEmptyView();
         list.setEmptyView(null);
         if (empty != null) empty.setVisibility(View.GONE);
+        View subtitle = chat.getAvatarContainer().getSubtitleTextView();
+        subtitleColor = subtitle instanceof SimpleTextView v ? v.getTextColor()
+                : ((AnimatedTextView) subtitle).getTextColor();
         mark();
         layout();
         // Finish the fragment entrance before the first media frame. The
@@ -229,7 +246,7 @@ final class ChatActivityCapture {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
         mark();
         layout();
-        if (!plan.otherStatus.isEmpty()) {
+        if (plan.showLabel && (!plan.otherStatus.isEmpty() || plan.autoTyping)) {
             // Reserve the system inset for the original, verifiable Telegram subtitle.
             // Draw it once before giving the subtitle view to the selected presence.
             stagingLabel = Bitmap.createBitmap(188, 32, Bitmap.Config.ARGB_8888);
@@ -251,8 +268,8 @@ final class ChatActivityCapture {
         screen.getLocationInWindow(origin);
         composer.getLocationInWindow(coordinates);
         composerBottom = coordinates[1] - origin[1] + composer.getHeight();
-        if (screen.getWidth() != WIDTH
-                || screen.getHeight() != HEIGHT
+        if (screen.getWidth() != plan.layoutWidth
+                || screen.getHeight() != plan.layoutHeight
                 || composerBottom > keyboardTop
                 || composerBottom <= 0
                 || !composer.isShown()
@@ -302,24 +319,40 @@ final class ChatActivityCapture {
     private void layout() {
         View root = nav.getView();
         root.measure(
-                View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
-        root.layout(0, 0, WIDTH, HEIGHT);
+                View.MeasureSpec.makeMeasureSpec(plan.layoutWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(plan.layoutHeight, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, plan.layoutWidth, plan.layoutHeight);
         root.getViewTreeObserver().dispatchOnPreDraw();
     }
 
     private void mark() {
         View label = chat.getAvatarContainer().getSubtitleTextView();
-        String text = stagingLabel == null ? "ПОСТАНОВКА" : plan.otherStatus;
-        boolean online = text.equals("в сети");
+        String text = plan.showLabel && stagingLabel == null ? "ПОСТАНОВКА" : plan.otherStatus;
+        // Reserve 20 dp for the three dots without changing the title's position.
+        if (typingSince >= 0) text = "\u2003\u2002печатает";
+        int color = typingSince >= 0 || text.equals("в сети") ? ACTIVE_COLOR : subtitleColor;
         if (label instanceof SimpleTextView v) {
             v.setText(text);
-            if (online) v.setTextColor(0xff6ab3f3);
+            v.setTextColor(color);
         } else if (label instanceof AnimatedTextView v) {
             v.setText(text, false);
-            if (online) v.setTextColor(0xff6ab3f3);
+            v.setTextColor(color);
         } else throw new IllegalStateException("Unsupported subtitle");
-        label.setVisibility(View.VISIBLE);
+        label.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void drawTyping(long elapsed) {
+        // Use the scene clock. The stock drawable uses wall time, so it would
+        // change speed with encoder throughput and skip frames during seeks.
+        View subtitle = chat.getAvatarContainer().getSubtitleTextView();
+        subtitle.getLocationInWindow(coordinates);
+        float x = coordinates[0] - origin[0], y = coordinates[1] - origin[1] + 17;
+        for (int i = 0; i < 3; i++) {
+            long t = Math.max(0, elapsed - 150L * i) % 800;
+            float p = Math.min(t, 640 - t) / 320f;
+            float pulse = p > 0 ? p * (2 - p) : 0;
+            canvas.drawCircle(x + 6 + 12 * i, y, 2.66f + 2 * pulse, dots);
+        }
     }
 
     private void updateDraft(long ms, int frame) throws Exception {
@@ -407,6 +440,8 @@ final class ChatActivityCapture {
         }
         updateDraft(ms, n);
         if (nextRow < plan.rows.size() && plan.rows.get(nextRow).firstFrame() == n) arrive(n);
+        long from = nextRow < plan.rows.size() ? plan.rows.get(nextRow).typingFrom() : -1;
+        typingSince = plan.otherStatus.equals("печатает") ? 0 : from <= ms ? from : -1;
         mark();
         if (nav.getView().isLayoutRequested()) layout();
         // Update only attached gift cells. RecyclerView may have recycled a
@@ -433,11 +468,13 @@ final class ChatActivityCapture {
         int save = canvas.save();
         screen.draw(canvas);
         canvas.restoreToCount(save);
+        if (typingSince >= 0) drawTyping(ms - typingSince);
         if (keyboard != null) keyboard.draw(canvas, ms, plan.offset);
-        if (live != null) live.draw(canvas, n, keyboardTop);
+        if (live != null) live.draw(canvas, n, keyboardTop, plan.layoutWidth, plan.layoutHeight);
         if (stagingLabel != null) {
-            canvas.drawRoundRect(248, 4, 472, 44, 20, 20, stagingBackground);
-            canvas.drawBitmap(stagingLabel, 266, 8, null);
+            int center = plan.layoutWidth / 2;
+            canvas.drawRoundRect(center - 112, 4, center + 112, 44, 20, 20, stagingBackground);
+            canvas.drawBitmap(stagingLabel, center - 94, 8, filter);
         }
         for (int i = 0; i < list.getChildCount(); i++) {
             View cell = list.getChildAt(i);
@@ -462,6 +499,7 @@ final class ChatActivityCapture {
                 cell.getLocationInWindow(coordinates);
                 gift.observe(
                         pixels,
+                        plan,
                         coordinates[1] - origin[1],
                         n,
                         chat.getActionBar().getBottom(),
@@ -472,9 +510,14 @@ final class ChatActivityCapture {
 
     // A streaming client receives frames before whole-file verification.
     // Check the same letter bands as the decoder before releasing any raw frame.
-    private void requireLabel(byte[] reference, int[] rgb) {
-        pixels.getPixels(rgb, 0, 188, stagingLabel == null ? 216 : 266,
-                stagingLabel == null ? 108 : 8, 188, 32);
+    private void requireLabel(byte[] reference, int[] rgb, Bitmap sample, Canvas reader) {
+        if (plan.width == plan.layoutWidth) {
+            pixels.getPixels(rgb, 0, 188, stagingLabel == null ? 216 : plan.layoutWidth / 2 - 94,
+                    stagingLabel == null ? 108 : 8, 188, 32);
+        } else {
+            reader.drawBitmap(pixels, 0, 0, filter);
+            sample.getPixels(rgb, 0, 188, 0, 0, 188, 32);
+        }
         for (int band = 0; band <= 172; band += 12) {
             int error = 0;
             for (int y = 0; y < 32; y++) {
@@ -496,12 +539,21 @@ final class ChatActivityCapture {
             throw new IllegalArgumentException("Invalid rawvideo descriptor");
         var destination =
                 reference == null ? Path.of("/proc/self/fd/" + fd) : output.resolve("frames");
-        int[] rgb = reference == null ? null : new int[reference.length];
+        boolean verifyLabel = reference != null && plan.showLabel;
+        int[] rgb = verifyLabel ? new int[reference.length] : null;
+        Bitmap sample = null;
+        Canvas reader = null;
+        if (verifyLabel && plan.width != plan.layoutWidth) {
+            sample = Bitmap.createBitmap(188, 32, Bitmap.Config.ARGB_8888);
+            reader = new Canvas(sample);
+            reader.translate(stagingLabel == null ? -216 : 94 - plan.layoutWidth / 2, stagingLabel == null ? -108 : -8);
+            reader.scale(plan.layoutWidth / (float) plan.width, plan.layoutHeight / (float) plan.height);
+        }
         long ready = System.nanoTime();
         try (var stream = new FileOutputStream(destination.toFile())) {
             for (int n = 0; n < plan.frameCount; n++) {
                 frame(n);
-                if (reference != null) requireLabel(reference, rgb);
+                if (verifyLabel) requireLabel(reference, rgb, sample, reader);
                 raw.clear();
                 pixels.copyPixelsToBuffer(raw);
                 stream.write(raw.array());

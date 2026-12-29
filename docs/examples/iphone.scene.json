@@ -1,0 +1,25 @@
+{
+  "schema": "scene.v1",
+  "id": "evening-skate",
+  "chatDate": "2026-12-29",
+  "purpose": "private-demo",
+  "participants": [
+    { "id": "sasha", "name": "Саша" },
+    { "id": "mira", "name": "Мира", "status": "online" }
+  ],
+  "selfId": "sasha",
+  "output": {
+    "profile": "android-xhdpi-dark-v1",
+    "device": "iphone-17-pro-max",
+    "fps": 60,
+    "showLabel": false,
+    "typingMs": 1800,
+    "durationMs": 5500
+  },
+  "keyboard": { "mode": "off" },
+  "events": [
+    { "id": "m1", "kind": "message", "senderId": "sasha", "atMs": 0, "chatTime": "19:00", "text": "Идём сегодня на каток? ⛸️" },
+    { "id": "m2", "kind": "message", "senderId": "mira", "atMs": 2700, "chatTime": "19:00", "text": "Да! Я уже у входа 😊" },
+    { "id": "m3", "kind": "message", "senderId": "sasha", "atMs": 4450, "chatTime": "19:01", "text": "Бегу!" }
+  ]
+}

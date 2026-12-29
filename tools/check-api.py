@@ -59,8 +59,10 @@ def check(url, scene, output):
                 "1",
                 "-pix_fmt",
                 "gray",
+                "-c:v",
+                "pgm",
                 "-f",
-                "rawvideo",
+                "image2pipe",
                 "pipe:1",
             ],
             input=fragment,
@@ -68,10 +70,14 @@ def check(url, scene, output):
             check=True,
             timeout=15,
         )
-        if len(decoded.stdout) != 720 * 1600:
+        magic, dimensions, maximum, pixels = decoded.stdout.split(b"\n", 3)
+        width, height = map(int, dimensions.split())
+        if magic != b"P5" or maximum != b"255" or not 0 < width < height or len(pixels) != width * height:
             raise ValueError("First fragment did not yield a complete video frame")
         result = {
             "scene": scene.name,
+            "width": width,
+            "height": height,
             "firstFragmentMs": arrival,
             "firstDecodedMs": ms(),
             "firstBytes": len(fragment),

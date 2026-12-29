@@ -38,6 +38,102 @@ class LiveHTTP(unittest.TestCase):
             time.sleep(0.25)
         self.fail("Worker did not become ready")
 
+    def test_portrait_exports_include_animated_status_and_restore_presence(self):
+        self.wait_ready()
+        for device, width, height, show, compatible in (
+            ("iphone-se-3", 750, 1334, True, False),
+            ("iphone-16", 1179, 2556, False, False),
+            ("iphone-16", 1180, 2556, True, True),
+            ("iphone-17-pro-max", 1320, 2868, False, False),
+        ):
+            with self.subTest(device=device, compatible=compatible):
+                doc = example()
+                doc["output"]["evenWidth"] = compatible
+                doc["participants"][1]["status"] = "recently"
+                doc["events"] = doc["events"][:1]
+                doc["events"][0]["atMs"] = 1100
+                doc["output"].update(device=device, fps=60, showLabel=show, typingMs=900, durationMs=1450)
+                response = self.render(json.dumps(doc).encode())
+                self.assertEqual(response.status, 200)
+                mp4 = response.read()
+                probe = sp.run(
+                    ["ffprobe", "-v", "error", "-show_streams", "-of", "json", "pipe:0"],
+                    input=mp4,
+                    stdout=sp.PIPE,
+                    check=True,
+                    timeout=30,
+                )
+                (stream,) = json.loads(probe.stdout)["streams"]
+                self.assertEqual((stream["width"], stream["height"]), (width, height))
+                self.assertEqual(stream["avg_frame_rate"], "60/1")
+                self.assertEqual(stream["pix_fmt"], "yuv444p" if width % 2 else "yuv420p")
+                data = sp.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-i",
+                        "pipe:0",
+                        "-vf",
+                        "scale=720:-2:flags=area,crop=264:150:204:0",
+                        "-vsync",
+                        "0",
+                        "-pix_fmt",
+                        "rgb24",
+                        "-f",
+                        "rawvideo",
+                        "pipe:1",
+                    ],
+                    input=mp4,
+                    stdout=sp.PIPE,
+                    check=True,
+                    timeout=30,
+                ).stdout
+                stride = 264 * 150 * 3
+                self.assertEqual(len(data), stride * 87)
+                frames = [
+                    Image.frombytes("RGB", (264, 150), data[n : n + stride])
+                    for n in range(0, len(data), stride)
+                ]
+
+                # The label region and the subtitle are independent. Detect the
+                # moving blue dots separately from the status text to their right.
+                def blue(frame, x0, x1):
+                    box = frame.crop((x0, 110, x1, 142))
+                    return sum(b > 135 and b - r > 55 for r, _, b in box.get_flattened_data())
+
+                for n, frame in enumerate(frames):
+                    self.assertEqual(
+                        frame.crop((62, 8, 250, 40)).convert("L").getextrema()[1] > 100, show, n
+                    )
+                    self.assertEqual(blue(frame, 55, 190) > 160, 12 <= n < 66, n)
+                for i in range(3):
+                    x = 16 + 12 * i
+                    peak = 12 + 19 + 9 * i
+                    self.assertGreater(
+                        blue(frames[peak], x - 5, x + 5), blue(frames[12], x - 5, x + 5) + 15
+                    )
+                resting = (12, 108, 230, 143)
+                diff = ImageChops.difference(frames[0].crop(resting), frames[-1].crop(resting))
+                self.assertLess(sum(v > 45 for v in diff.convert("L").get_flattened_data()), 40)
+
+    def test_short_display_fits_collectible_above_keyboard(self):
+        state = self.wait_ready()
+        doc = example("static")
+        reply, gift = doc["events"][1:3]
+        doc["events"] = [gift, reply]
+        gift.update(atMs=100, chatTime="19:00", asset="moon-demo@1")
+        reply.update(atMs=1700, chatTime="19:01", text="Спасибо")
+        if state.get("liveKeyboard"):
+            doc["keyboard"] = {"mode": "live", "replyIds": [reply["id"]]}
+        doc["output"].update(device="iphone-se-2", fps=60, showLabel=False, durationMs=2100)
+        response = self.render(json.dumps(doc).encode())
+        self.assertEqual(response.status, 200)
+        # A clipped cell used to interrupt the response before the final
+        # validation of gift motion, keyboard placement and 126 decoded frames.
+        self.assertIn(b"mdat", response.read())
+        self.assertTrue(self.wait_ready()["ready"])
+
     def test_disconnect_busy_and_recovery(self):
         self.wait_ready()
         response = self.render((EXAMPLES / "floris.scene.json").read_bytes())

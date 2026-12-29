@@ -186,8 +186,8 @@ class Capture:
                 texts = [e["text"] for e in document["events"] if e["id"] in replies]
                 (inputs / "live.json").write_bytes(canonical(texts))
                 os.mkfifo(work / "keyboard", mode=0o600)
-            command = self.host._encoder_args(None, document["output"]["fps"], fifo=work / "frames")
-            deadline = time.monotonic() + self.host.timeout
+            command = self.host._encoder_args(None, document["output"], fifo=work / "frames")
+            deadline = time.monotonic() + self.host.render_timeout(document["output"])
             try:
                 with process(command, stage="encode", cwd=work, tmp=work, stdout=sp.PIPE) as encoder:
                     if live:

@@ -3,6 +3,7 @@ package org.telegram.renderer;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.EditText;
@@ -14,13 +15,18 @@ import java.nio.file.Path;
 
 /** Reads native FlorisBoard touch states from the private FIFO for one scene. */
 final class LiveKeyboardInput implements AutoCloseable {
-    static final int HEIGHT = 505;
+    private static final int WIDTH = 720, HEIGHT = 505;
+    static int height(int width) {
+        return Math.round(HEIGHT * width / (float) WIDTH);
+    }
     // The top row's key popups can overlap the composer. This strip is transparent at rest.
     private static final int OVERLAP = 112;
     private final DataInputStream input;
-    private final Bitmap layer = Bitmap.createBitmap(720, HEIGHT + OVERLAP, Bitmap.Config.ARGB_8888);
+    private final Bitmap layer = Bitmap.createBitmap(WIDTH, HEIGHT + OVERLAP, Bitmap.Config.ARGB_8888);
     private final ByteBuffer[] states = new ByteBuffer[10];
     private final Paint background = new Paint();
+    private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect bounds = new Rect();
     private final InputConnection connection;
     private int count, down, release, displayed = -1;
     private String committed;
@@ -67,7 +73,7 @@ final class LiveKeyboardInput implements AutoCloseable {
         }
     }
 
-    void draw(Canvas canvas, int frame, int keyboardTop) {
+    void draw(Canvas canvas, int frame, int keyboardTop, int width, int height) {
         int index = count - 1;
         if (frame < release) {
             // Always show the actual key, even if the slot is too short for the modifier keys.
@@ -78,8 +84,11 @@ final class LiveKeyboardInput implements AutoCloseable {
             layer.copyPixelsFromBuffer(states[index].rewind());
             displayed = index;
         }
-        canvas.drawRect(0, keyboardTop + HEIGHT, canvas.getWidth(), canvas.getHeight(), background);
-        canvas.drawBitmap(layer, 0, keyboardTop - OVERLAP, null);
+        int bottom = keyboardTop + height(width);
+        int overlap = Math.round(OVERLAP * width / (float) WIDTH);
+        bounds.set(0, keyboardTop - overlap, width, bottom);
+        canvas.drawRect(0, bottom, width, height, background);
+        canvas.drawBitmap(layer, null, bounds, filter);
     }
 
     int finish() throws IOException {
