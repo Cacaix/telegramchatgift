@@ -3,6 +3,8 @@
 !miniapp/static/**
 !studio/gift_transport.py
 !studio/resources/regular-gifts.json
+!studio/resources/emoji.json
+!studio/resources/Unicode-LICENSE.txt
 !telegram-gift-importer/gift_importer/bot_api.py
 !telegram-gift-importer/gift_importer/media.py
 !telegram-gift-importer/gift_importer/model.py

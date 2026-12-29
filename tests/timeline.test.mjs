@@ -7,15 +7,109 @@ import {
   adjacentFrame,
   frameAt,
   giftFrame,
+  loadEmoji,
   planTyping,
   positionAt,
   setTyping,
+  splitKeys,
   typingSlots,
   typingSteps,
 } from "../miniapp/static/timeline.js";
 
 const example = () =>
   JSON.parse(readFileSync(new URL("../docs/examples/live-gift.scene.json", import.meta.url)));
+const groups = JSON.parse(readFileSync(new URL("../studio/resources/emoji.json", import.meta.url)));
+loadEmoji(groups);
+
+test("the complete FlorisBoard emoji catalog has a single tap for every entry", () => {
+  const keys = Object.values(groups)
+    .flat()
+    .flatMap((row) => row.split(" "));
+  assert.equal(new Set(keys).size, 3773);
+  for (const key of keys) {
+    assert.deepEqual(splitKeys(key), [key]);
+  }
+  const scene = example();
+  for (let i = 0; i < keys.length; i += 100) {
+    scene.events[1].text = keys.slice(i, i + 100).join(" ");
+    const [slot] = typingSlots(scene);
+    assert.equal(slot.issue, "");
+  }
+});
+
+test("older WebViews match complete keys before their shorter variants", async () => {
+  const saved = Intl.Segmenter;
+  let legacy;
+  try {
+    Intl.Segmenter = undefined;
+    legacy = await import("../miniapp/static/timeline.js?legacy");
+  } finally {
+    Intl.Segmenter = saved;
+  }
+  legacy.loadEmoji(groups);
+  const keys = ["Т", "ы", " ", "🇺🇳", "🧑🏽‍🚀", "1️⃣", "1", "❤", "❤️", "❤️‍🔥", "👨‍👩‍👧‍👦", "!"];
+  assert.deepEqual(legacy.splitKeys(keys.join("")), keys);
+  assert.equal(legacy.keyIssue(keys.join("")), "");
+  assert.match(legacy.keyIssue("🍒中"), /«中»/);
+  for (const row of Object.values(groups).flat()) {
+    for (const key of row.split(" ")) {
+      assert.deepEqual(legacy.splitKeys(key), [key]);
+      const plain = key.replaceAll("\uFE0F", "");
+      assert.deepEqual(legacy.splitKeys(plain), [plain]);
+    }
+  }
+});
+
+test("preview and pause calculation use whole emoji keys even at the two-frame minimum", () => {
+  const keys = ["Я", " ", "👌", "👍🏽", "🇷🇺", "❤️", "👩‍💻", "1️⃣", "👨‍👩‍👧‍👦", "A", "❤", "🥹", "!"];
+  for (const fps of [24, 30]) {
+    const scene = example();
+    scene.output.fps = fps;
+    scene.events[1].text = keys.join("");
+    scene.events[1].atMs = 250;
+    const { scene: next } = planTyping(scene, new Set(["reply"]));
+    const [slot] = typingSlots(next);
+    assert.equal(slot.reason, "");
+    assert.equal(slot.span, 2 * keys.length);
+    assert.equal(frameAt(next.events[1].atMs - 1, fps), 2 * keys.length);
+    const steps = typingSteps(next);
+    assert.deepEqual(steps, [
+      ...keys.map((_, i) => ({
+        at: Math.floor((2 * (i + 1) * 1000) / fps),
+        text: keys.slice(0, i + 1).join(""),
+      })),
+      { at: next.events[1].atMs, text: "" },
+    ]);
+  }
+});
+
+test("direct symbol keys, currency switches, long presses and multiple spaces stay available", () => {
+  const scene = example();
+  scene.events[1].text = "Ок  50% @user_1 +7 (999) #1/2*3=6 «Да» — №2… ₽ € £ ¥ ¢";
+  const [slot] = typingSlots(scene);
+  assert.equal(slot.issue, "");
+  const { scene: next } = planTyping(scene, new Set(["reply"]));
+  assert.equal(typingSteps(next).at(-2).text, scene.events[1].text);
+});
+
+test("unavailable keys have a concrete explanation and do not disable other replies", () => {
+  const scene = example();
+  scene.events[3].text = "Супер! ❤️‍🔥";
+  for (const [key, issue] of [
+    ["中", "«中»"],
+    ["\n", "перенос строки"],
+    ["🏽", "«🏽»"],
+    ["\u200B", "U+200B"],
+  ]) {
+    scene.events[1].text = key + " Ок";
+    const [slot] = typingSlots(scene);
+    assert.equal(slot.reason, "KEY_UNAVAILABLE");
+    assert.ok(slot.issue.includes(issue));
+    setTyping(scene);
+    assert.deepEqual(scene.keyboard.replyIds, ["thanks"]);
+    assert.throws(() => planTyping(scene, new Set(["reply"])), /Набор недоступен/);
+  }
+});
 
 test("jump from a gap, directly on an event, before the first and after the last", () => {
   const events = [{ atMs: 200 }, { atMs: 1055 }, { atMs: 5000 }];

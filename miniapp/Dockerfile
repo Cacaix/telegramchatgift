@@ -10,7 +10,7 @@ COPY miniapp/__init__.py miniapp/server.py miniapp/bot.py miniapp/telegram_gifts
 COPY miniapp/static/ miniapp/static/
 COPY telegram-gift-importer/gift_importer/bot_api.py telegram-gift-importer/gift_importer/model.py telegram-gift-importer/gift_importer/media.py gift_importer/
 COPY studio/gift_transport.py studio/
-COPY studio/resources/regular-gifts.json studio/resources/
+COPY studio/resources/regular-gifts.json studio/resources/emoji.json studio/resources/Unicode-LICENSE.txt studio/resources/
 COPY --from=assets /build/vendor/ miniapp/static/
 USER 10001:10001
 EXPOSE 8081

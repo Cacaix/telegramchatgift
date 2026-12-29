@@ -1,0 +1,19 @@
+{
+  "schema": "scene.v1",
+  "id": "live-emoji",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "selfId": "me",
+  "participants": [
+    { "id": "friend", "name": "Мира", "status": "online" },
+    { "id": "me", "name": "Саша" }
+  ],
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 30, "durationMs": 9000 },
+  "keyboard": { "mode": "live", "replyIds": ["after-work", "meeting"] },
+  "events": [
+    { "id": "invite", "kind": "message", "senderId": "friend", "atMs": 0, "chatTime": "18:24", "text": "Идём за мороженым?" },
+    { "id": "after-work", "kind": "message", "senderId": "me", "atMs": 3300, "chatTime": "18:24", "text": "Да! 👩‍💻 Уже бегу 🏃‍♀️" },
+    { "id": "place", "kind": "message", "senderId": "friend", "atMs": 4150, "chatTime": "18:25", "text": "Тогда жду у парка 🍦" },
+    { "id": "meeting", "kind": "message", "senderId": "me", "atMs": 7600, "chatTime": "18:25", "text": "До встречи 👍🏽❤️" }
+  ]
+}

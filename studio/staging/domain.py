@@ -14,6 +14,7 @@ MOTION_SAMPLES = 5
 LABEL = "ПОСТАНОВКА"
 DEFAULT_CHAT_DATE = "2025-12-25"  # The same fictional day as the original fixtures.
 COMPILER = "studio-1.1"
+TEXT_KEY = regex.compile(r"[а-яА-ЯёЁ\x20-\x7e₽€£¥¢№—–«»…•√π÷×¶∆°✓]")
 
 
 def first_frame(ms: int, fps: int) -> int:
@@ -111,54 +112,57 @@ def _bindings(scene: dict) -> list[tuple[int, dict]]:
     return result
 
 
-def _live_keyboard(scene: dict) -> list[dict]:
-    """Reserve a visible down and release per character before the original send frame."""
+def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
+    """Reserve a visible down and release per grapheme before the original send frame."""
     fps = scene["output"]["fps"]
     changes = []
     for idx, row in _bindings(scene):
         text = row["text"]
-        if not regex.fullmatch(r"[а-яА-ЯёЁa-zA-Z0-9 .,?!:;\-]+", text) or "  " in text:
+        keys = regex.findall(r"\X", text)
+        if not keys or any(key not in emoji and not TEXT_KEY.fullmatch(key) for key in keys):
             raise Problem(
                 "KEY_UNAVAILABLE",
-                "Для набора выберите текст на русском или английском без эмодзи и двойных пробелов.",
+                "В сообщении есть символы, для которых нет клавиш FlorisBoard.",
                 field=f"/events/{idx}/text",
                 event=row["id"],
             )
         send = first_frame(row["atMs"], fps)
         previous = first_frame(scene["events"][idx - 1]["atMs"], fps) if idx else 0
-        start = max(previous + 1, send - first_frame(180 * len(text) + 160, fps))
+        start = max(previous + 1, send - first_frame(180 * len(keys) + 160, fps))
         span = send - start
-        if span < 2 * len(text):
+        if span < 2 * len(keys):
             raise Problem(
                 "DRAFT_UNDERSAMPLED",
                 "Оставьте до отправки по два кадра на каждый символ.",
                 field=f"/events/{idx}/atMs",
                 event=row["id"],
             )
-        # Restrict the input to single-unit keys. The IME checks each committed
-        # prefix independently, including spaces, case and extended Russian keys.
-        for i in range(len(text)):
-            down = start + i * span // len(text)
-            end = start + (i + 1) * span // len(text)
+        # Timing counts whole keys. Both Android editors report UTF-16 offsets.
+        end_index = cursor = 0
+        for i, key in enumerate(keys):
+            end_index += len(key)
+            cursor += len(key.encode("utf-16-le")) // 2
+            down = start + i * span // len(keys)
+            end = start + (i + 1) * span // len(keys)
             release = down + min(end - down - 1, (end - down + 1) // 2)
             changes.append(
                 {
                     "pressFrame": down,
                     "atMs": release * 1000 // fps,
-                    "text": text[: i + 1],
-                    "cursorUtf16": i + 1,
+                    "text": text[:end_index],
+                    "cursorUtf16": cursor,
                 }
             )
         changes.append({"atMs": row["atMs"], "text": "", "cursorUtf16": 0})
     return changes
 
 
-def _keyboard(scene: dict, asset: dict | None) -> tuple[list[dict], list[dict]]:
+def _keyboard(scene: dict, asset: dict | None, emoji: frozenset[str]) -> tuple[list[dict], list[dict]]:
     kb = scene["keyboard"]
     if kb["mode"] == "off":
         return [], []
     if kb["mode"] == "live":
-        return _live_keyboard(scene), []
+        return _live_keyboard(scene, emoji), []
     fps = scene["output"]["fps"]
     metadata = asset["metadata"]
     bindings = _bindings(scene)
@@ -238,11 +242,11 @@ def references(scene: dict) -> dict[str, str]:
     return refs
 
 
-def compile_plan(revision: Snapshot, bundle: Snapshot) -> Snapshot:
+def compile_plan(revision: Snapshot, bundle: Snapshot, emoji: frozenset[str] = frozenset()) -> Snapshot:
     scene = revision.read()
     assets = bundle.read()["assets"]
     by_ref = {a["ref"]: a for a in assets}
-    drafts, samples = _keyboard(scene, by_ref.get(scene["keyboard"].get("asset")))
+    drafts, samples = _keyboard(scene, by_ref.get(scene["keyboard"].get("asset")), emoji)
     output = scene["output"]
     fps = output["fps"]
     events = [

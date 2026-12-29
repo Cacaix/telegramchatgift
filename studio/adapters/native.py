@@ -174,6 +174,8 @@ class NativeHost:
 
     def _java_args(self, job: Path, sha: str | None = None, write_fd: int | None = None) -> list:
         cp = self._classpath()
+        floris = Path(os.getenv("STUDIO_FLORIS_APP") or self.root / "floris")
+        emoji_font = floris.resolve() / "build/live-emoji/NotoColorEmoji.ttf"
         destination = (
             ["-Dstudio.worker=true"]
             if sha is None
@@ -200,6 +202,7 @@ class NativeHost:
             "-Drenderer.recording=true",
             "-Drenderer.typography=android-high-contrast-outline",
             f"-Drenderer.projectRoot={self.root}",
+            *([f"-Drenderer.emojiFont={emoji_font}"] if emoji_font.is_file() else []),
             f"-Drenderer.output={job}",
             *destination,
             "-cp",

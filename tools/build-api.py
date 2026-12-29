@@ -1,6 +1,7 @@
 """Assemble an allowlisted Docker context from a prepared Linux Studio host."""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -27,9 +28,20 @@ def package_floris(app, root, gradle):
     driver = (
         app / "build/tmp/kotlin-classes/debugUnitTest/dev/patrickgold/florisboard/host/LiveTypingTest.class"
     )
-    if not driver.is_file() or b"floris.worker" not in driver.read_bytes():
+    # Reject stale drivers that send individual UTF-16 units instead of a whole key per packet.
+    bytecode = driver.read_bytes() if driver.is_file() else b""
+    if b"floris.worker" not in bytecode or b"\x46\x4c\x02\x00" not in bytecode:
         raise ValueError("Build the live driver with run-host-test.sh --live-classpath first")
+    # Check the shipped IME assets, including every variation, against the
+    # catalog shared by the planner and the Mini App.
+    assets = app / "build/intermediates/assets/debug/mergeDebugAssets"
+    raw = (assets / "ime/media/emoji/root.txt").read_text(encoding="utf-8")
+    keys = [line.split(";", 1)[0].strip() for line in raw.splitlines() if line.count(";") == 2]
+    groups = json.loads((REPO / "studio/resources/emoji.json").read_bytes())
+    if keys != [key for group in groups.values() for row in group for key in row.split()]:
+        raise ValueError("Emoji catalog differs from FlorisBoard v0.5.2")
     for path in (
+        "build/live-emoji/NotoColorEmoji.ttf",
         "build/intermediates/assets/debug/mergeDebugAssets",
         "build/intermediates/packaged_manifests/debugUnitTest/processDebugUnitTestManifest/AndroidManifest.xml",
         "build/intermediates/apk_for_local_test/debugUnitTest/packageDebugUnitTestForUnitTest/apk-for-local-test.ap_",
@@ -51,7 +63,7 @@ def package_floris(app, root, gradle):
         copy(src, runtime / rel)
         paths.append(str(CONTAINER / "floris" / rel))
     (runtime / cp).write_text(":".join(paths) + "\n")
-    for name in ("FlorisBoard-LICENSE.txt", "JetPref-LICENSE.txt"):
+    for name in ("FlorisBoard-LICENSE.txt", "JetPref-LICENSE.txt", "NotoColorEmoji-LICENSE.txt"):
         copy(REPO / "florisboard-native-jvm" / name, runtime / name)
 
 

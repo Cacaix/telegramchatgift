@@ -3,12 +3,15 @@ import {
   adjacentFrame,
   frameAt,
   giftFrame,
+  keyIssue,
+  loadEmoji,
   positionAt,
   setTyping,
   typingSlots,
   typingSteps,
 } from "./timeline.js";
 import { typingEditor } from "./scene-tools.js";
+import { emojiField } from "./emoji-picker.js";
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
@@ -40,6 +43,7 @@ const sheet = $("#sheet"),
   main = $("main");
 let telegramGifts = false;
 let liveAvailable = false;
+let emojiGroups;
 let previewDrafts = [];
 let draft,
   storeKey,
@@ -411,6 +415,7 @@ function validate(s) {
     if (chosen.length !== ids.length || chosen.some((slot, i) => slot.e.id !== ids[i]))
       throw new Error("Проверьте порядок исходящих сообщений для набора.");
     const skipped = chosen.find((slot) => slot.reason);
+    if (skipped?.issue) throw new Error("Набор недоступен — " + skipped.issue + ".");
     if (skipped) throw new Error(errorText[skipped.reason]);
   }
 }
@@ -940,17 +945,35 @@ function editEvent(index, ref, existing) {
       : clone(draft.events[index]));
   const gift = row.kind === "gift";
   modal((adding ? "Добавить " : "Изменить ") + (gift ? "подарок" : "сообщение"));
+  const maxChars = gift ? 128 : 4096;
   const text = input("textarea", gift ? row.caption || "" : row.text, {
-    maxLength: gift ? 128 : 4096,
+    // The scene limit counts Unicode code points. HTML maxlength counts UTF-16 units.
+    maxLength: maxChars * 2,
     required: !gift,
     placeholder: gift ? "Например, «С днём рождения!»" : "Текст сообщения",
   });
   const at = input("number", row.atMs / 1000, { step: 0.001, required: true, min: 0, max: 119.75 });
   const time = input("time", row.chatTime, { required: true });
+  const warning = el("small", "hint input-note");
+  warning.setAttribute("role", "status");
+  warning.id = "input-note";
+  text.setAttribute("aria-describedby", warning.id);
+  function checkText() {
+    const excess = Array.from(text.value).length - maxChars;
+    const message = excess > 0 ? "Сократите текст до " + maxChars + " символов." : "";
+    text.setCustomValidity(message);
+    const live = !gift && draft.keyboard.mode === "live" && row.senderId === draft.selfId;
+    const issue = !message && live && keyIssue(text.value);
+    warning.textContent = message || (issue ? "Реплика появится сразу — " + issue + "." : "");
+    warning.hidden = !warning.textContent;
+  }
+  text.oninput = checkText;
+  checkText();
   const choices = el("div", "choice");
   for (const p of people()) {
     const b = button("", p.id === draft.selfId ? "me" : "", () => {
       row.senderId = p.id;
+      checkText();
       for (const child of choices.children) child.setAttribute("aria-pressed", child === b);
     });
     b.setAttribute("aria-pressed", row.senderId === p.id);
@@ -1029,7 +1052,8 @@ function editEvent(index, ref, existing) {
     form.append(change);
   }
   form.append(
-    field(gift ? "Подпись к подарку · необязательно" : "Сообщение", text),
+    emojiField(gift ? "Подпись к подарку · необязательно" : "Сообщение", text, emojiGroups, maxChars),
+    warning,
     el("div", "inline", field("В ролике, с", at), field("Время в чате", time)),
     actions,
   );
@@ -1354,7 +1378,12 @@ async function start() {
     if (tg.isVersionAtLeast("6.9")) tg.setHeaderColor("#101319");
   }
   try {
-    const data = await (await request("./app/catalog")).json();
+    const [data, emoji] = await Promise.all([
+      request("./app/catalog").then((response) => response.json()),
+      request("./emoji.json").then((response) => response.json()),
+    ]);
+    loadEmoji(emoji);
+    emojiGroups = emoji;
     telegramGifts = data.telegramGifts === true;
     gifts = new Map(data.gifts.map((item) => [item.asset, item]));
     storeKey = "chat-studio.v1." + data.user;

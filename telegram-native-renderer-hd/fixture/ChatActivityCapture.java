@@ -21,8 +21,10 @@ import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowSystemClock;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.Emoji;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.Cells.ChatActionCell;
@@ -45,7 +47,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The real Telegram navigation stack owns the fragment, list, cells, composer and item animator.
@@ -130,6 +135,24 @@ final class ChatActivityCapture {
         }
     }
 
+    // Telegram normally starts decoding the first time a drawable is drawn.
+    // In a two-frame key slot that would leave the entire release frame blank.
+    private static void prepareEmoji(StudioPlan plan) throws InterruptedException {
+        var codes = new HashSet<String>();
+        for (var row : plan.rows) {
+            for (var span : Emoji.parseEmojis(row.asset().isEmpty() ? row.text() : row.caption()))
+                codes.add(span.code.toString());
+        }
+        if (codes.isEmpty()) return;
+        for (var code : codes) {
+            var drawable = Emoji.getEmojiDrawable(code);
+            if (drawable != null) drawable.preload();
+        }
+        var decoded = new CountDownLatch(1);
+        Utilities.globalQueue.postRunnable(decoded::countDown);
+        if (!decoded.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Emoji decoding timed out");
+    }
+
     private ChatActivityCapture(Activity ctx, StudioPlan plan) throws Exception {
         this.plan = plan;
         if (!"bgra".equals(rawFormat) || pixels.getRowBytes() != WIDTH * 4)
@@ -142,6 +165,7 @@ final class ChatActivityCapture {
         int inset = plan.liveKeyboard ? LiveKeyboardInput.HEIGHT + SYSTEM_BAR :
                 keyboard == null ? 0 : keyboard.openInset;
         keyboardTop = HEIGHT - Math.max(SYSTEM_BAR, inset);
+        prepareEmoji(plan);
         for (var row : plan.rows)
             if (!row.asset().isEmpty()) {
                 materials.put(

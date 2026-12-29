@@ -1,4 +1,7 @@
+import json
 from dataclasses import dataclass
+from functools import cache
+from importlib.resources import files
 from typing import Protocol
 
 from studio.wire import Snapshot
@@ -16,7 +19,16 @@ class Prepared:
     plan: Snapshot
 
 
+@cache
+def emoji_keys() -> frozenset[str]:
+    """The editor and the planner share the Unicode keys from FlorisBoard's root.txt."""
+    groups = json.loads(files("studio").joinpath("resources/emoji.json").read_bytes())
+    keys = {key for rows in groups.values() for row in rows for key in row.split()}
+    return frozenset(keys | {key.replace("\ufe0f", "") for key in keys})
+
+
 def prepare(document: dict, catalog: Catalog) -> Prepared:
     scene = freeze_scenario(document)
     bundle = catalog.resolve(references(document), document["purpose"])
-    return Prepared(scene, compile_plan(scene, bundle))
+    emoji = emoji_keys() if document["keyboard"]["mode"] == "live" else frozenset()
+    return Prepared(scene, compile_plan(scene, bundle, emoji))

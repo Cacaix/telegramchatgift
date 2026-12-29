@@ -9,6 +9,8 @@ import subprocess as sp
 import time
 import unittest
 
+from PIL import Image, ImageChops
+
 from .test_staging import EXAMPLES, example
 
 
@@ -70,7 +72,7 @@ class LiveHTTP(unittest.TestCase):
             self.assertEqual(json.loads(response.read())["code"], "IME_UNAVAILABLE")
             self.assertEqual(json.loads(self.request().read()), initial)
             return
-        for text in ("да", "OK, ёж!"):
+        for text in ("да", "OK, ёж!", "50%  @a_1 — 👍🏽", "🇷🇺 👩‍💻 1️⃣", "OK!"):
             scene["events"][1]["text"] = text
             response = self.render(json.dumps(scene).encode())
             self.assertEqual(response.status, 200)
@@ -106,6 +108,69 @@ class LiveHTTP(unittest.TestCase):
                 50,
             )
             self.assertEqual(self.wait_ready(), initial)
+
+    def test_emoji_is_visible_on_the_first_release_frame(self):
+        state = self.wait_ready()
+        if not state.get("liveKeyboard"):
+            self.skipTest("FlorisBoard is not installed")
+        # A cold Telegram glyph lookup must finish before the first release.
+        # Reserve two frames per key. The neutral family is absent from Telegram's
+        # emoji pack and must stay a single glyph. FlorisBoard's upstream category
+        # parser otherwise drops the # keycap as a comment.
+        scene = example()
+        scene["keyboard"] = {"mode": "live", "replyIds": ["m2"]}
+        scene["output"].update(fps=24, durationMs=1500)
+        scene["events"][0]["atMs"] = 0
+        scene["events"][1].update(text="🥹🧑‍🧑‍🧒‍🧒👍🏽🇷🇺👩‍💻❤️#️⃣👨‍👩‍👧‍👦", atMs=667)
+        response = self.render(json.dumps(scene).encode())
+        self.assertEqual(response.status, 200)
+        # Grab the composer and the first row of the native emoji tab.
+        width, height = 720, 346
+        data = sp.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                "pipe:0",
+                "-vf",
+                f"crop={width}:{height}:0:952",
+                "-frames:v",
+                "18",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ],
+            input=response.read(),
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+        stride = width * height * 3
+        self.assertEqual(len(data), stride * 18)
+        frames = [
+            Image.frombytes("RGB", (width, height), data[n : n + stride])
+            for n in range(0, len(data), stride)
+        ]
+        for i in range(8):
+            release = 2 * (i + 1)
+            down, up = frames[release - 1], frames[release]
+            diff = ImageChops.difference(down, up).convert("L")
+            # A 42 px emoji advances the cursor. Its interior must appear in
+            # that same frame, even when the IME has already selected another key.
+            x = 122 + i * 42
+            glyph = diff.crop((x, 12, x + 26, 56))
+            self.assertGreater(sum(glyph.histogram()[30:]), 175, f"Missing glyph {i} on frame {release}")
+            # Native Recent has eight columns. The key must visibly release.
+            pressed = diff.crop((90 * i, 210, 90 * (i + 1), 310))
+            self.assertGreater(sum(pressed.histogram()[32:]), 900, f"No feedback on key {i}")
+        # Eight single-width keys fit on one line. A split family would push
+        # the last glyph well beyond the expected end of the draft.
+        tail = ImageChops.difference(frames[16], frames[1]).convert("L").crop((480, 12, 550, 56))
+        self.assertLess(sum(tail.histogram()[30:]), 60, "An emoji split into multiple glyphs")
+        self.assertEqual(self.wait_ready(), state)
 
     def test_disconnect_during_live_typing_releases_both_workers(self):
         state = self.wait_ready()

@@ -49,12 +49,12 @@ export function typingEditor(scene, modal, commit) {
   const plan = () => planTyping(scene, selected);
   function update() {
     const { changes, shift, scene: next } = plan();
-    typingSlots(next).forEach(({ e, earliest }, i) => {
+    typingSlots(next).forEach(({ e, earliest, issue }, i) => {
       const { checkbox, details } = entries[i];
       checkbox.checked = selected.has(e.id);
       const extra = changes.get(e.id) || Math.max(0, earliest - e.atMs);
       details.textContent = checkbox.disabled
-        ? "Сразу · неподдерживаемые символы или двойной пробел"
+        ? "Сразу · " + issue
         : extra
           ? (checkbox.checked ? "Добавим паузу " : "Нужна пауза +") + seconds(extra)
           : preciseTime(e.atMs) + (checkbox.checked ? " · с набором" : " · сразу");

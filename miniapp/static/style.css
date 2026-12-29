@@ -1190,6 +1190,75 @@ textarea {
   resize: vertical;
   min-height: 86px;
 }
+.emoji-field {
+  position: relative;
+}
+.input-note {
+  margin-top: -7px;
+  overflow-wrap: anywhere;
+}
+.emoji-field textarea {
+  padding-right: 44px;
+}
+.emoji-field .emoji-toggle {
+  position: absolute;
+  right: 3px;
+  top: 24px;
+  width: 40px;
+  height: 40px;
+  color: var(--dim);
+}
+.emoji-toggle svg {
+  width: 23px;
+  height: 23px;
+}
+.emoji-toggle[aria-expanded="true"] {
+  color: var(--blue);
+}
+.emoji-panel {
+  padding: 8px;
+  margin-top: 6px;
+  background: #10161f;
+  border: 1px solid #343e4c;
+  border-radius: 12px;
+}
+.emoji-controls {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.emoji-controls select {
+  padding: 6px 8px;
+  font-size: 15px;
+  background: #1d2735;
+  border: none;
+}
+.emoji-controls select:last-child {
+  width: 72px;
+  flex-shrink: 0;
+  font-size: 21px;
+}
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(40px, 1fr));
+  max-height: min(164px, 25dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.emoji-grid button {
+  height: 42px;
+  font:
+    24px/1 "Apple Color Emoji",
+    "Segoe UI Emoji",
+    "Noto Color Emoji",
+    sans-serif;
+  outline-offset: -2px;
+  overflow: hidden;
+}
+.emoji-grid button:is(:hover, :focus-visible) {
+  background: #29374a;
+}
 .inline,
 .controls {
   gap: 10px;

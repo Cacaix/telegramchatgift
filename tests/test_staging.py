@@ -15,7 +15,7 @@ from studio.adapters.scene import decode_scene, read_scene
 from studio.cli import main
 from studio.errors import Problem
 from studio.media.application import Catalog
-from studio.staging.application import prepare
+from studio.staging.application import emoji_keys, prepare
 from studio.staging.domain import first_frame, freeze_scenario
 from studio.wire import Snapshot, canonical
 
@@ -78,9 +78,55 @@ class StageTest(unittest.TestCase):
                 previous = send
             self.assertIsNone(next(changes, None))
 
+    def test_live_emoji_keys_are_atomic_and_advance_android_cursor(self):
+        for fps in (24, 30):
+            doc = example("live")
+            doc["output"]["fps"] = fps
+            keys = ["Я", " ", "👌", "👍🏽", "🇷🇺", "❤️", "👩‍💻", "1️⃣", "👨‍👩‍👧‍👦", "A", "❤", "🥹", "!"]
+            doc["events"][1]["text"] = "".join(keys)
+            doc["keyboard"]["replyIds"] = ["hello"]
+            changes = self.plan(doc)["draftChanges"]
+            self.assertEqual(len(changes), len(keys) + 1)
+            prefix = ""
+            previous = 0
+            for key, step in zip(keys, changes[:-1], strict=True):
+                prefix += key
+                self.assertEqual(step["text"], prefix)
+                self.assertEqual(step["cursorUtf16"], len(prefix.encode("utf-16-le")) // 2)
+                self.assertGreater(step["pressFrame"], previous)
+                previous = first_frame(step["atMs"], fps)
+                self.assertGreater(previous, step["pressFrame"])
+            self.assertEqual(changes[-1], {"atMs": 3500, "text": "", "cursorUtf16": 0})
+            self.assertLess(previous, first_frame(3500, fps))
+
+    def test_live_complex_emoji_use_two_frames_each_at_the_limit(self):
+        for fps in (24, 30):
+            doc = example("live")
+            doc["output"]["fps"] = fps
+            doc["keyboard"]["replyIds"] = ["hello"]
+            row = doc["events"][1]
+            row.update(text="👩🏾‍💻🏳️‍🌈👨‍👩‍👧‍👦1️⃣", atMs=8000 // fps + 1)
+            changes = self.plan(doc)["draftChanges"]
+            self.assertEqual([step.get("pressFrame") for step in changes], [1, 3, 5, 7, None])
+            row["atMs"] -= 1
+            self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/1/atMs")
+
+    def test_live_keyboard_covers_catalog_and_preserves_punctuation_and_spaces(self):
+        examples = ["Ок  50% @user_1 +7 (999) #1/2*3=6", "«Да» — №2… 45 ₽ € £ ¥ ¢"]
+        keys = sorted(emoji_keys())
+        self.assertGreaterEqual(len(keys), 3773)
+        examples.extend(" ".join(keys[i : i + 20]) for i in range(0, len(keys), 20))
+        doc = example("live")
+        doc["keyboard"]["replyIds"] = ["hello"]
+        for text in examples:
+            doc["events"][1]["text"] = text
+            changes = self.plan(doc)["draftChanges"]
+            self.assertEqual(changes[-2]["text"], text)
+            self.assertEqual(changes[-2]["cursorUtf16"], len(text.encode("utf-16-le")) // 2)
+
     def test_live_keyboard_rejects_unplayable_replies(self):
         doc = example("live")
-        for text in ("Ок 👌", "Два  пробела", "Цена 10%"):
+        for text in ("нет\nпереноса", "中", "🙂‍🙂", "🇷", "🏽", "A\ufe0f", "🔥\u200d"):
             doc["events"][1]["text"] = text
             self.problem(doc, "KEY_UNAVAILABLE", "/events/1/text")
         doc["events"][1].update(text="Слишком быстро", atMs=350)

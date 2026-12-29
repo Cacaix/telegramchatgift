@@ -22,21 +22,22 @@ final class LiveKeyboardInput implements AutoCloseable {
     private final ByteBuffer[] states = new ByteBuffer[10];
     private final Paint background = new Paint();
     private final InputConnection connection;
-    private int count, down, release, code, displayed = -1;
+    private int count, down, release, displayed = -1;
+    private String committed;
     private int commits, visiblePresses;
 
     LiveKeyboardInput(Path pipe, EditText editor) throws IOException {
         connection = editor.onCreateInputConnection(new EditorInfo());
         if (connection == null || editor.length() != 0) throw new IOException("Missing empty Telegram editor");
         input = new DataInputStream(Files.newInputStream(pipe));
-        if (input.readInt() != 0x464c0100) throw new IOException("Incompatible keyboard stream");
+        if (input.readInt() != 0x464c0200) throw new IOException("Incompatible keyboard stream");
         readPacket();
-        if (code != 0 || count != 1) throw new IOException("Expected idle keyboard");
+        if (!committed.isEmpty() || count != 1) throw new IOException("Expected idle keyboard");
         background.setColor(0xff212121);
     }
 
     private void readPacket() throws IOException {
-        code = input.readInt();
+        committed = input.readUTF();
         count = input.readInt();
         if (count < 1 || count > states.length) throw new IOException("Invalid keyboard packet");
         for (int i = 0; i < count; i++) {
@@ -50,7 +51,7 @@ final class LiveKeyboardInput implements AutoCloseable {
         readPacket();
         down = next.pressFrame();
         release = (int) ((next.at() * fps + 999) / 1000);
-        if (count < 2 || down >= release || code != next.text().charAt(next.text().length() - 1))
+        if (count < 2 || down >= release || committed.isEmpty() || !next.text().endsWith(committed))
             throw new IOException("Unexpected IME character");
     }
 
@@ -59,8 +60,8 @@ final class LiveKeyboardInput implements AutoCloseable {
             if (!connection.deleteSurroundingText(cursor, 0))
                 throw new IOException("Telegram did not clear the sent draft");
         } else {
-            // Only commit the character returned by the real IME, never the requested prefix.
-            if (!connection.commitText(Character.toString((char) code), 1))
+            // A single key may commit several UTF-16 units. Forward exactly what FlorisBoard entered.
+            if (cursor + committed.length() != draft.text().length() || !connection.commitText(committed, 1))
                 throw new IOException("Telegram rejected IME input");
             commits++;
         }

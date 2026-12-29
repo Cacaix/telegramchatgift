@@ -17,7 +17,7 @@ packages = ["studio", "studio.staging", "studio.media", "studio.production", "st
 package-dir = {"studio.schema" = "docs/contracts"}
 
 [tool.setuptools.package-data]
-"studio" = ["resources/*.json", "resources/*.gray"]
+"studio" = ["resources/*.json", "resources/*.gray", "resources/*-LICENSE.txt"]
 "studio.schema" = ["scene.v1.schema.json"]
 
 [tool.ruff]

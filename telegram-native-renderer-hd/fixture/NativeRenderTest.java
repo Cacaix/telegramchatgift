@@ -93,7 +93,8 @@ import static org.junit.Assert.assertEquals;
 
 @RunWith(NativeRenderTest.HostRunner.class)
 @Config(application = NativeRenderTest.OfflineApplication.class, sdk = 35, qualifiers = "ru-rRU-w360dp-h800dp-mdpi",
-        shadows = {NativeRenderTest.HostBitmapEffects.class, NativeRenderTest.HostNetworkState.class, NativeRenderTest.HostLottieMeta.class})
+        shadows = {NativeRenderTest.HostBitmapEffects.class, NativeRenderTest.HostNetworkState.class,
+                NativeRenderTest.HostLottieMeta.class, HostEmoji.class})
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class NativeRenderTest {
     static final long SELF = 201, OTHER = 202;
@@ -103,6 +104,7 @@ public class NativeRenderTest {
         public HostRunner(Class<?> testClass) throws InitializationError { super(testClass); }
         @Override protected InstrumentationConfiguration createClassLoaderConfig(FrameworkMethod method) {
             return new InstrumentationConfiguration.Builder(super.createClassLoaderConfig(method))
+                    .addInstrumentedClass("org.telegram.messenger.Emoji")
                     .addInstrumentedClass("org.telegram.messenger.Utilities")
                     .addInstrumentedClass("org.telegram.tgnet.ConnectionsManager")
                     .addInstrumentedClass("org.telegram.messenger.ResLottieMeta").build();

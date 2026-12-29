@@ -2,7 +2,7 @@ const tg = window.Telegram?.WebApp;
 const auth = tg?.initData ? { Authorization: "tma " + tg.initData } : {};
 const errorText = {
   IME_UNAVAILABLE: "На этом рендерере нет FlorisBoard. Выключите клавиатуру и повторите попытку.",
-  KEY_UNAVAILABLE: "Используйте русские или английские буквы, цифры и знаки .,?!:;- без двойных пробелов.",
+  KEY_UNAVAILABLE: "Откройте настройки клавиатуры, чтобы найти недоступные символы.",
   DRAFT_UNDERSAMPLED: "Недостаточно времени на нажатия. Увеличьте паузу перед отправкой.",
   DRAFT_MISMATCH: "Проверьте, какие исходящие сообщения выбраны для набора.",
   INVALID_TIMELINE: "Проверьте время в чате и интервалы между сообщениями.",

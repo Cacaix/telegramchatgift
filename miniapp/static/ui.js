@@ -1,5 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 const glyphs = {
+  smile: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8.5 9.5h.01m6.99 0h.01M8 14a4.8 4.8 0 0 0 8 0",
   keyboard:
     "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8",
   camera: "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",

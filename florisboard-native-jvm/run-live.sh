@@ -20,7 +20,7 @@ umask 077
 mkdir -p "$output"
 cpfile=app/build/live-typing.classpath
 driver=app/build/tmp/kotlin-classes/debugUnitTest/dev/patrickgold/florisboard/host/LiveTypingTest.class
-if [[ ! -s "$cpfile" || ! -f "$driver" || "$here/live.gradle" -nt "$cpfile" || "$here/live/LiveTypingTest.kt" -nt "$cpfile" ||
+if [[ ! -s app/build/live-emoji/NotoColorEmoji.ttf || ! -s "$cpfile" || ! -f "$driver" || "$here/live.gradle" -nt "$cpfile" || "$here/live/LiveTypingTest.kt" -nt "$cpfile" ||
       app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt -nt "$cpfile" ]]; then
     bash "$here/run-host-test.sh" --live-classpath </dev/null
 fi

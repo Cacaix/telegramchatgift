@@ -132,7 +132,12 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(response.getheader("Cache-Control"), "no-cache", path)
             imports = re.findall(r'from\s+["\']\.(\/[\w-]+\.js)["\']', response.read().decode())
             pending.update(set(imports) - visited)
-        self.assertTrue({"/videos.js", "/timeline.js", "/scene-tools.js"} <= visited)
+        self.assertTrue({"/videos.js", "/timeline.js", "/scene-tools.js", "/emoji-picker.js"} <= visited)
+        emoji = self.request("/emoji.json", auth=False)
+        self.assertEqual(emoji.status, 200)
+        self.assertEqual(emoji.getheader("Cache-Control"), "no-cache")
+        self.assertEqual(emoji.headers.get_content_type(), "application/json")
+        self.assertIn("👩‍💻", " ".join(json.loads(emoji.read())["people_body"]).split())
         self.assertEqual(self.request("/server.py", auth=False).status, 401)
 
     def test_live_keyboard_probe_needs_auth_and_an_available_renderer(self):

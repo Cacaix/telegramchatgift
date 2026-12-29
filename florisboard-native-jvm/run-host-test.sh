@@ -23,6 +23,7 @@ target=(:app:testDebugUnitTest --tests "${FLORIS_TEST_FILTER:-dev.patrickgold.fl
 if [[ "${1:-}" == --live-classpath ]]; then
   shift
   here="$(cd "$(dirname "$0")" && pwd)"
+  bash "$here/prepare-emoji.sh" "$@"
   export FLORIS_LIVE_SOURCES="$here/live"
   target=(-I "$here/live.gradle" :app:liveTypingClasspath)
 fi

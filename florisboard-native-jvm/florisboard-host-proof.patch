@@ -309,10 +309,10 @@ index 9c82fde..8d77e62 100644
 +}
 diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt
 new file mode 100644
-index 0000000..38fe0e8
+index 0000000..b2a8382
 --- /dev/null
 +++ b/app/src/test/kotlin/dev/patrickgold/florisboard/host/HostKeyboardCaptureTest.kt
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,279 @@
 +/* Host proof for FlorisBoard v0.5.2 (Apache-2.0); only fictional text, no system IME session. */
 +package dev.patrickgold.florisboard.host
 +
@@ -323,6 +323,7 @@ index 0000000..38fe0e8
 +import androidx.compose.foundation.background
 +import androidx.compose.foundation.layout.Box
 +import androidx.compose.foundation.layout.requiredSize
++import androidx.compose.runtime.CompositionLocalProvider
 +import androidx.compose.runtime.collectAsState
 +import androidx.compose.runtime.getValue
 +import androidx.compose.ui.Alignment
@@ -335,10 +336,14 @@ index 0000000..38fe0e8
 +import androidx.compose.ui.test.junit4.createAndroidComposeRule
 +import androidx.compose.ui.unit.dp
 +import dev.patrickgold.florisboard.FlorisApplication
++import dev.patrickgold.florisboard.FlorisImeService
 +import dev.patrickgold.florisboard.R
 +import org.florisboard.lib.compose.ProvideLocalizedResources
 +import dev.patrickgold.florisboard.app.FlorisPreferenceStore
++import dev.patrickgold.florisboard.ime.ImeUiMode
++import dev.patrickgold.florisboard.ime.input.LocalInputFeedbackController
 +import dev.patrickgold.florisboard.ime.keyboard.KeyboardMode
++import dev.patrickgold.florisboard.ime.media.MediaInputLayout
 +import dev.patrickgold.florisboard.ime.keyboard.KeyData
 +import dev.patrickgold.florisboard.ime.input.InputKeyEventReceiver
 +import kotlinx.coroutines.runBlocking
@@ -485,7 +490,12 @@ index 0000000..38fe0e8
 +                        Box(Modifier.requiredSize(360.dp,400.dp).background(Color.Transparent).testTag("keyboard-capture")) {
 +                            SnyggBox(elementName = FlorisImeUi.Window.elementName,
 +                                modifier=Modifier.align(Alignment.BottomCenter), allowClip=false) {
-+                                if (full) {
++                                if (full && evaluator.state.imeUiMode == ImeUiMode.MEDIA) {
++                                    val feedback = requireNotNull(FlorisImeService.inputFeedbackController())
++                                    CompositionLocalProvider(LocalInputFeedbackController provides feedback) {
++                                        MediaInputLayout(Modifier.testTag("native-ime"))
++                                    }
++                                } else if (full) {
 +                                    TextInputLayout(Modifier.testTag("native-ime"), keyboardModifier=Modifier.testTag("native-keys"))
 +                                } else {
 +                                    TextKeyboardLayout(Modifier.testTag("native-keys"), evaluator=evaluator, isPreview=false)
