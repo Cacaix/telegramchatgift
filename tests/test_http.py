@@ -17,7 +17,8 @@ from studio.adapters.live import Capture, fragments
 from studio.errors import Problem
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE, signature
 from studio.http import MAX_BODY, Handler, Service, scene, warmup
-from studio.wire import canonical
+from studio.render_stream import ERROR_HEADER, error_frame
+from studio.wire import Snapshot, canonical
 
 from .test_staging import example
 
@@ -64,6 +65,47 @@ class FragmentTest(unittest.TestCase):
         ):
             with self.subTest(stream=bad), self.assertRaises(Problem):
                 list(fragments([bad]))
+
+    def test_completed_capture_does_not_restart_the_workers_on_verification_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            host, jvm, ime = Mock(), Mock(), Mock()
+            host.render_timeout.return_value = 30
+            capture = Capture(host, Mock(), Path(root), jvm, ime)
+            plan = Snapshot.freeze({"output": {}, "keyboard": {"mode": "off"}})
+
+            def complete(encoder, work, deadline):
+                (work / "observations.json").write_text("{}")
+                yield INIT + CHUNK
+
+            with (
+                patch("studio.adapters.live.process"),
+                patch.object(capture, "_read", side_effect=complete),
+                patch("studio.adapters.live._stop") as stop,
+                patch(
+                    "studio.adapters.live.OutputVerifier.verify",
+                    side_effect=Problem("MOTION_MISSING", "Test"),
+                ),
+                self.assertRaises(Problem),
+            ):
+                capture.render(plan, Mock())
+            stop.assert_not_called()
+            self.assertFalse(list(Path(root).iterdir()))
+
+    def test_interrupting_an_active_writer_still_restarts_both_workers(self):
+        with tempfile.TemporaryDirectory() as root:
+            host, jvm, ime = Mock(), Mock(), Mock()
+            host.render_timeout.return_value = 30
+            capture = Capture(host, Mock(), Path(root), jvm, ime)
+            plan = Snapshot.freeze({"output": {}, "keyboard": {"mode": "off"}})
+            with (
+                patch("studio.adapters.live.process"),
+                patch.object(capture, "_read", side_effect=BrokenPipeError),
+                patch("studio.adapters.live._stop") as stop,
+                self.assertRaises(BrokenPipeError),
+            ):
+                capture.render(plan, Mock())
+            self.assertEqual([call.args[0] for call in stop.call_args_list], [jvm, ime])
+            self.assertFalse(list(Path(root).iterdir()))
 
 
 class HTTPLimitsTest(unittest.TestCase):
@@ -204,6 +246,26 @@ class WireTest(unittest.TestCase):
         self.assertEqual(self.send(body=b'{"schema":"scene.v1","schema":"scene.v1"}').status, 400)
         self.service.capture.render.assert_not_called()
         self.assertFalse(self.service.slot.locked())
+
+    def test_optional_error_record_is_sanitized_and_the_stream_remains_incomplete(self):
+        problem = Problem("MOTION_MISSING", "private text", stage="verify", event="gift-2")
+
+        def render(raw, emit):
+            emit(INIT + CHUNK)
+            raise problem
+
+        with patch.object(self.service, "render", side_effect=render):
+            for opt_in in (False, True):
+                headers = {"Content-Type": "application/json"}
+                if opt_in:
+                    headers[ERROR_HEADER] = "1"
+                response = self.send(body=b"fail", headers=headers)
+                self.assertEqual(response.getheader(ERROR_HEADER), "1" if opt_in else None)
+                with self.assertRaises(http.client.IncompleteRead) as interrupted:
+                    response.read()
+                data = interrupted.exception.partial
+                self.assertEqual(data, INIT + CHUNK + (error_frame(problem) if opt_in else b""))
+                self.assertNotIn(b"private", data)
 
     def test_stream_and_failure_after_headers(self):
         def render(raw, emit):

@@ -10,6 +10,7 @@ import signal
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from studio.errors import Problem
 from studio.gift_transport import INTERNAL_PATH, MAX_ENVELOPE, SIGNATURE, encode, signature
 from studio.media.application import Catalog
 from studio.media.domain import BOT, MIRROR, check
+from studio.render_stream import ERROR_HEADER, error_frame
 from studio.staging.application import prepare
 from studio.wire import parse
 
@@ -219,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"code": "NOT_FOUND"})
             return
         first = None
+        diagnostics = self.headers.get(ERROR_HEADER) == "1"
 
         def emit(fragment):
             nonlocal first
@@ -230,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Transfer-Encoding", "chunked")
                 self.send_header("Connection", "close")
                 self.send_header("X-Accel-Buffering", "no")
+                if diagnostics:
+                    self.send_header(ERROR_HEADER, "1")
                 self.send_header("Server-Timing", f"first_fragment;dur={first}")
                 self.end_headers()
             self.wfile.write(f"{len(fragment):X}\r\n".encode("ascii") + fragment + b"\r\n")
@@ -262,6 +267,11 @@ class Handler(BaseHTTPRequestHandler):
                 else Problem("INTERNAL_ERROR", "Ошибка обработки запроса.", stage="render")
             )
             LOG.warning("capture failed code=%s started=%s", problem.code, first is not None)
+            # Only the background-export reader understands this record. Other
+            # clients still see an incomplete response. Never send a zero chunk.
+            if first is not None and diagnostics:
+                with suppress(OSError):
+                    emit(error_frame(problem))
             if first is None:
                 status = {
                     "CONTENT_TYPE": 415,

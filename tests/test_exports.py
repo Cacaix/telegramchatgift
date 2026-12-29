@@ -14,7 +14,9 @@ from urllib.parse import urlsplit
 
 from miniapp.exports import ExportError, copy_video
 from miniapp.server import Gateway
+from studio.errors import Problem
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE
+from studio.render_stream import ERROR_HEADER, ERROR_TYPE, MAX_ERROR, error_frame
 from tests.test_miniapp import SITE, TOKEN, serve, signed
 
 
@@ -42,6 +44,32 @@ class FragmentTests(unittest.TestCase):
             self.assertEqual(size, len(data))
             self.assertEqual(counts, [3, 6])
             self.assertEqual(out.getvalue(), data)
+
+    def test_failure_records_are_bounded_and_only_valid_between_boxes(self):
+        failure = error_frame(Problem("MOTION_MISSING", "private text", event="card-2"))
+        self.assertNotIn(b"private", failure)
+        self.assertNotIn(b"private", error_frame(Problem("NOT_VALID!", "secret", event="private text")))
+        for record, code, event in (
+            (failure, "MOTION_MISSING", "card-2"),
+            (box(ERROR_TYPE, b"MOTION_MISSING not an id"), "MOTION_MISSING", None),
+            (box(ERROR_TYPE, b"private text"), "VIDEO_INTERRUPTED", None),
+            (box(ERROR_TYPE, b"X" * (MAX_ERROR + 1)), "VIDEO_INTERRUPTED", None),
+            (box(ERROR_TYPE, b"\xff"), "VIDEO_INTERRUPTED", None),
+            (failure[:-1], "VIDEO_INTERRUPTED", None),
+        ):
+            out = io.BytesIO()
+            with self.assertRaises(ExportError) as error:
+                copy_video(io.BytesIO(VIDEO + record), out, 2048, 6, Mock(), diagnostics=True)
+            self.assertEqual((error.exception.code, error.exception.event), (code, event))
+            self.assertEqual(out.getvalue(), VIDEO)
+        with self.assertRaises(ExportError) as error:
+            copy_video(io.BytesIO(VIDEO + failure), io.BytesIO(), 2048, 6, Mock())
+        self.assertEqual(error.exception.code, "VIDEO_INVALID")
+        # A compressed video payload can contain any bytes, including an error record.
+        stream = VIDEO.replace(b"video-trun-frames", failure[:17])
+        out = io.BytesIO()
+        copy_video(io.BytesIO(stream), out, 2048, 6, Mock(), diagnostics=True)
+        self.assertEqual(out.getvalue(), stream)
 
     def test_rejects_missing_invalid_and_excess_samples_before_publish(self):
         for data in (
@@ -85,6 +113,8 @@ class VideoRenderer(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "video/mp4")
         self.send_header("Transfer-Encoding", "chunked")
+        if mode == "motion" and self.headers.get(ERROR_HEADER) == "1":
+            self.send_header(ERROR_HEADER, "1")
         self.end_headers()
         try:
             if mode == "early_disconnect":
@@ -93,6 +123,10 @@ class VideoRenderer(BaseHTTPRequestHandler):
             # HTTP chunk boundaries deliberately straddle the MP4 headers.
             for block in (VIDEO[:3], VIDEO[3:17], VIDEO[17:]):
                 self.wfile.write(f"{len(block):x}\r\n".encode() + block + b"\r\n")
+            if mode == "motion":
+                record = error_frame(Problem("MOTION_MISSING", "private text", event="gift-2"))
+                self.wfile.write(f"{len(record):x}\r\n".encode() + record + b"\r\n")
+                return
             if mode == "hold":
                 self.server.proceed.wait(4)
             if mode != "truncate":
@@ -230,6 +264,18 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn("private text", str(job))
             self.assertFalse(self.gateway.downloads.items)
         self.assertEqual(job["eventId"], "long")
+
+    def test_late_gift_failure_identifies_the_row_and_never_publishes_the_file(self):
+        self.api.mode = "motion"
+        self.request(body=SCENE, expected=202)
+        job = self.wait_for("failed")
+        self.assertEqual((job["code"], job["eventId"]), ("MOTION_MISSING", "gift-2"))
+        self.assertEqual(job["frames"], job["totalFrames"])
+        self.assertNotIn("downloadUrl", job)
+        self.assertNotIn("private text", str(job))
+        self.assertFalse(self.gateway.downloads.items)
+        self.assertFalse(self.gateway.slot.locked())
+        self.assertEqual(self.request(uid=26), {"exports": []})
 
     def test_video_metadata_is_frozen_for_each_job(self):
         for device, width, height in [

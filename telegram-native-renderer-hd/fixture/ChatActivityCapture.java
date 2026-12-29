@@ -66,6 +66,7 @@ final class ChatActivityCapture {
     private final ChatActivityEnterView composer;
     private final FireworksOverlay fireworks;
     private final Rect conversation = new Rect();
+    private int conversationTop, conversationBottom;
     private final KeyboardLayerInput keyboard;
     private final LiveKeyboardInput live;
     private final Path output;
@@ -300,6 +301,8 @@ final class ChatActivityCapture {
         int listY = coordinates[1];
         int top = Math.max(SYSTEM_BAR + AndroidUtilities.dp(56), chat.getActionBar().getBottom());
         composer.getLocationInWindow(coordinates);
+        conversationTop = top;
+        conversationBottom = coordinates[1] - origin[1];
         conversation.set(0, origin[1] + top - listY, list.getWidth(), coordinates[1] - listY);
         list.setClipBounds(conversation);
     }
@@ -493,17 +496,18 @@ final class ChatActivityCapture {
                     && cell.getTranslationY() > .1
                     && cell.getTranslationY() < cell.getHeight() - .1) motion[idx]++;
             StudioPlan.GiftTrack gift = plan.gifts.get(idx);
-            if (gift != null
-                    && ms >= row.at() + plan.enterMs
-                    && Math.abs(cell.getTranslationY()) < .2f) {
+            if (gift != null) {
+                // getLocationInWindow includes the animator's translation. Track the
+                // artwork even when the next insertion immediately scrolls this row.
                 cell.getLocationInWindow(coordinates);
                 gift.observe(
                         pixels,
                         plan,
                         coordinates[1] - origin[1],
                         n,
-                        chat.getActionBar().getBottom(),
-                        keyboardTop);
+                        conversationTop,
+                        conversationBottom,
+                        ms >= row.at() + plan.enterMs && Math.abs(cell.getTranslationY()) < .2f);
             }
         }
     }
@@ -569,7 +573,7 @@ final class ChatActivityCapture {
         }
         JSONObject gifts = new JSONObject();
         for (var g : plan.gifts.values()) {
-            gifts.put(g.id, g.samples);
+            gifts.put(g.id, g.observations());
         }
         JSONObject info =
                 new JSONObject()

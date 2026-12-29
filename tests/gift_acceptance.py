@@ -8,6 +8,7 @@ import json
 import os
 import subprocess as sp
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from studio.adapters.materials import collectible_catalog, regular_catalog
@@ -131,6 +132,69 @@ class GiftAcceptance(unittest.TestCase):
         self.assertGreater(red[0], 1500, red)
         self.assertLess(red[1], 700, red)
         self.assertGreater(red[2], 1500, red)
+
+    def test_rapid_gifts_with_keyboard_at_24_fps(self):
+        with closing(
+            http.client.HTTPConnection("127.0.0.1", int(os.getenv("STUDIO_TEST_PORT", "8080")), timeout=10)
+        ) as probe:
+            probe.request("GET", "/readyz")
+            if not json.loads(probe.getresponse().read()).get("liveKeyboard"):
+                self.skipTest("Requires the optional live keyboard")
+        # The next gift can start on the very frame when the preceding gift
+        # would have settled. Preserve the authored timestamps, including 250 ms gaps.
+        doc = example("gifts")
+        doc["keyboard"] = {"mode": "live", "replyIds": ["hello"]}
+        doc["output"].update(fps=24, durationMs=4300, device="iphone-17-pro-max", showLabel=False)
+        for assets, times in (
+            (
+                ("diamond-ring-silver@1", "heart-locket-valentine@1", "precious-peach-bumblebee@1"),
+                (2501, 2760, 3030),
+            ),
+            (("love-heart@1", "diamond-ring@1", "red-rose@1"), (1301, 1551, 1801)),
+        ):
+            doc["events"] = [
+                dict(
+                    id="hello",
+                    kind="message",
+                    senderId=doc["selfId"],
+                    atMs=1001,
+                    chatTime="19:00",
+                    text="Привет!",
+                ),
+                *[
+                    dict(
+                        id=f"card{i}",
+                        kind="gift",
+                        senderId="mira",
+                        atMs=ms,
+                        chatTime="19:00",
+                        asset=assets[i],
+                    )
+                    for i, ms in enumerate(times)
+                ],
+            ]
+            video = self.call(doc)
+            info = sp.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-count_frames",
+                    "-select_streams",
+                    "v",
+                    "-show_entries",
+                    "stream=width,height,avg_frame_rate,nb_read_frames",
+                    "-of",
+                    "json",
+                    "pipe:0",
+                ],
+                input=video,
+                timeout=60,
+            )
+            self.assertEqual(
+                json.loads(info)["streams"],
+                [{"width": 1320, "height": 2868, "avg_frame_rate": "24/1", "nb_read_frames": "104"}],
+            )
 
     def test_all_starter_gifts_in_one_chat(self):
         refs = {item["ref"] for item in collectible_catalog().values()}

@@ -44,6 +44,7 @@ final class StudioPlan {
     final Path root;
     final String hash, selfName, otherName, otherStatus, otherAvatar, keyboardManifest, chatDate;
     final int fps, frameCount, offset, enterMs, width, height, layoutWidth, layoutHeight;
+    final int minMotionSamples;
     final long durationMs;
     final boolean liveKeyboard, showLabel, autoTyping;
     final JSONArray observed = new JSONArray();
@@ -81,6 +82,7 @@ final class StudioPlan {
         durationMs = output.getLong("durationMs");
         frameCount = plan.getInt("frameCount");
         enterMs = plan.getInt("enterMs");
+        minMotionSamples = plan.getJSONObject("checks").getInt("minMotionSamples");
         require("render-plan.v1".equals(plan.getString("schema"))
             && "studio-1.1".equals(plan.getString("compiler"))
             && (showLabel ? "ПОСТАНОВКА" : "").equals(plan.getString("label"))
@@ -88,7 +90,7 @@ final class StudioPlan {
             && "android-xhdpi-dark-v1".equals(output.getString("profile"))
             && layoutWidth >= 720 && layoutWidth <= 1024 && layoutHeight >= 1280 && layoutHeight <= 1822
             && Math.abs(width * layoutHeight - height * layoutWidth) <= height / 2
-            && enterMs == 250 && (fps == 24 || fps == 30 || fps == 60)
+            && enterMs == 250 && minMotionSamples == 5 && (fps == 24 || fps == 30 || fps == 60)
             && frameCount == (durationMs * fps + 999) / 1000, "Incompatible plan");
         JSONArray assets = plan.getJSONArray("assets");
         for (int i = 0; i < assets.length(); i++) {
@@ -185,7 +187,8 @@ final class StudioPlan {
         private final boolean collectible;
         private int previous = -1;
         private int lastSample = -1000;
-        final JSONArray samples = new JSONArray();
+        private final JSONArray samples = new JSONArray();
+        private final JSONArray moving = new JSONArray();
         final String id;
 
         GiftTrack(String id, ChatActionCell cell, ImageReceiver receiver, RecordingGiftInput gift) {
@@ -216,17 +219,49 @@ final class StudioPlan {
             return f.getFloat(cell);
         }
 
-        void observe(Bitmap bitmap, StudioPlan plan, float rowTop, int frame, int clipTop, int bottom)
-                throws Exception {
+        void observe(Bitmap bitmap, StudioPlan plan, float rowTop, int frame, int clipTop, int bottom,
+                     boolean settled) throws Exception {
             if (samples.length() >= 32 || (samples.length() >= 6 && frame-lastSample < 2)) return;
             int x = Math.round(receiver.getImageX()+translation("starGiftLayoutX"));
             int y = Math.round(rowTop+receiver.getImageY()+translation("starGiftLayoutY"));
             int w = Math.round(receiver.getImageWidth()), h = Math.round(receiver.getImageHeight());
-            if (w<24 || h<24 || y<clipTop || y+h>bottom || x<0 || x+w>plan.layoutWidth) return;
+            if (w<24 || h<24 || x<0 || x+w>plan.layoutWidth) return;
+            // Keep the normal full-size, stationary samples whenever possible.
+            // A rapid burst can move the artwork above the viewport before that.
+            // Follow the same central region through entry, rest and scroll, never
+            // sampling the header, composer or keyboard. Keep its source separately
+            // so that translating an otherwise frozen card cannot count as motion.
+            if (samples.length() < plan.minMotionSamples && moving.length() < 32) {
+                int dx = w / 8, dy = h / 8;
+                if (y + dy >= clipTop && y + h - dy <= bottom && w - 2*dx >= 24 && h - 2*dy >= 24) {
+                    JSONObject item = sample(bitmap, plan, frame, x + dx, y + dy, w - 2*dx, h - 2*dy);
+                    thumb.eraseColor(0xff808080);
+                    mini.drawBitmap(art, new Rect(32,32,224,224), new Rect(0,0,24,24), filter);
+                    moving.put(item.put("modelLuma", luma()));
+                }
+            }
+            if (!settled || y<clipTop || y+h>bottom) return;
+            samples.put(sample(bitmap, plan, frame, x, y, w, h));
+            lastSample=frame;
+        }
+
+        JSONArray observations() {
+            // Use one coordinate system throughout a comparison. Prefer the
+            // stationary full image on ties and for long-lived cards.
+            return moving.length() > samples.length() ? moving : samples;
+        }
+
+        private JSONObject sample(Bitmap bitmap, StudioPlan plan, int frame, int x, int y, int w, int h)
+                throws Exception {
             float sx = bitmap.getWidth() / (float)plan.layoutWidth;
             float sy = bitmap.getHeight() / (float)plan.layoutHeight;
             Rect area = new Rect(Math.round(x*sx), Math.round(y*sy), Math.round((x+w)*sx), Math.round((y+h)*sy));
             mini.drawBitmap(bitmap, area, new Rect(0,0,24,24), filter);
+            return new JSONObject().put("frame",frame).put("x",x).put("y",y).put("w",w).put("h",h)
+                .put("luma", luma());
+        }
+
+        private String luma() {
             int[] rgb=new int[24*24];
             thumb.getPixels(rgb,0,24,0,0,24,24);
             byte[] luma=new byte[rgb.length];
@@ -234,9 +269,7 @@ final class StudioPlan {
                 int p=rgb[i];
                 luma[i]=(byte)((77*((p>>16)&255)+150*((p>>8)&255)+29*(p&255))>>8);
             }
-            samples.put(new JSONObject().put("frame",frame).put("x",x).put("y",y).put("w",w).put("h",h)
-                .put("luma", java.util.Base64.getEncoder().encodeToString(luma)));
-            lastSample=frame;
+            return java.util.Base64.getEncoder().encodeToString(luma);
         }
 
         void close() {

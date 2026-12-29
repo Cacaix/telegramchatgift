@@ -2,7 +2,6 @@
 
 import http.client
 import json
-import re
 import secrets
 import socket
 import tempfile
@@ -13,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE
+from studio.render_stream import ERROR_HEADER, ERROR_TYPE, MAX_ERROR, error_fields
 from studio.video import DEVICES, FPS
 
 ACTIVE = {"preparing", "rendering", "verifying", "cancelling"}
@@ -24,8 +24,10 @@ class ExportError(Exception):
         self.code, self.event = code, event
 
 
-def request_render(conn, body, packet):
+def request_render(conn, body, packet, *, diagnostics=False):
     headers = {"Content-Type": "application/json"}
+    if diagnostics:
+        headers[ERROR_HEADER] = "1"
     if packet:
         body, headers[SIGNATURE] = packet
     conn.request("POST", INTERNAL_PATH if packet else "/v1/render", body, headers)
@@ -35,11 +37,8 @@ def renderer_error(response):
     """Only keep machine-readable diagnostics. Do not retain upstream bodies or user text."""
     try:
         problem = json.loads(response.read(65536))
-        code = problem.get("code")
-        event = problem.get("eventId")
-        if not isinstance(event, str) or not re.fullmatch("[a-z][a-z0-9_-]{0,63}", event):
-            event = None
-        if isinstance(code, str) and re.fullmatch("[A-Z][A-Z_0-9]{0,63}", code):
+        code, event = error_fields(problem.get("code"), problem.get("eventId"))
+        if code:
             return ExportError(code, event)
     except (ValueError, AttributeError, RecursionError):
         pass
@@ -70,13 +69,22 @@ def sample_count(moof):
     return frames
 
 
-def copy_video(response, out, limit, total_frames, progress):
+def copy_video(response, out, limit, total_frames, progress, *, diagnostics=False):
     """Count complete fragments while streaming to disk, then await the verified HTTP terminator."""
     expected = b"ftyp"
     frames = size = pending = 0
     while header := response.read(8):
         length = int.from_bytes(header[:4], "big")
         kind = header[4:]
+        if diagnostics and kind == ERROR_TYPE:
+            if not 8 < length <= MAX_ERROR + 8:
+                raise ExportError("VIDEO_INTERRUPTED")
+            payload = response.read(length - 8)
+            if len(payload) != length - 8 or not payload.isascii():
+                raise ExportError("VIDEO_INTERRUPTED")
+            code, _, event = payload.decode("ascii").partition(" ")
+            code, event = error_fields(code, event)
+            raise ExportError(code or "VIDEO_INTERRUPTED", event)
         if kind != expected or length < 8 or length > 16 * 1024 * 1024:
             raise ExportError("VIDEO_INVALID")
         if size + length > limit:
@@ -249,7 +257,7 @@ class Exports:
                 if job.status == "cancelling":
                     return
                 job.connection = conn.sock
-            request_render(conn, body, packet)
+            request_render(conn, body, packet, diagnostics=True)
             with conn.getresponse() as response:
                 if response.status != 200:
                     raise renderer_error(response)
@@ -258,7 +266,14 @@ class Exports:
                 failure = ExportError("VIDEO_INTERRUPTED")
                 with tempfile.NamedTemporaryFile(delete=False) as out:
                     path = Path(out.name)
-                    size = copy_video(response, out, self.limit, job.total_frames, progress)
+                    size = copy_video(
+                        response,
+                        out,
+                        self.limit,
+                        job.total_frames,
+                        progress,
+                        diagnostics=response.getheader(ERROR_HEADER) == "1",
+                    )
             with self.lock:
                 if job.status != "cancelling":
                     key = secrets.token_hex(24)

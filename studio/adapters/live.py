@@ -199,10 +199,6 @@ class Capture:
                         for fragment in fragments(self._read(encoder, work, deadline)):
                             video.write(fragment)
                             emit(fragment)
-                stats = json.loads((work / "observations.json").read_bytes())
-                with lock_file(work / "lease") as lease:
-                    checks = OutputVerifier(self.host).verify(work, plan, stats, lease, contact=False)
-                return checks
             except BaseException:
                 # The renderer may be blocked opening or writing the per-request FIFO.
                 # Killing it also prevents a partially applied dialog from leaking.
@@ -210,5 +206,10 @@ class Capture:
                 if self.ime is not None:
                     _stop(self.ime)
                 raise
+            # _read has confirmed the JVM's done marker and a clean encoder exit.
+            # A rejected MP4 cannot leave a FIFO writer or an unfinished dialog.
+            stats = json.loads((work / "observations.json").read_bytes())
+            with lock_file(work / "lease") as lease:
+                return OutputVerifier(self.host).verify(work, plan, stats, lease, contact=False)
         finally:
             shutil.rmtree(work)

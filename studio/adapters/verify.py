@@ -25,8 +25,8 @@ LEGACY_BOX = (252, 108, 440, 140)
 LEGACY_SHA = "6457da0ea79b1ac25f32c77bbea13573e659fe6080473bc2e688ce32eb41ad7c"
 
 
-def fail(message, code="VIDEO_INVALID"):
-    raise Problem(code, message, stage="verify", exit_code=4)
+def fail(message, code="VIDEO_INVALID", *, event=None):
+    raise Problem(code, message, event=event, stage="verify", exit_code=4)
 
 
 def reference_label(*, legacy=False) -> Image.Image:
@@ -156,8 +156,29 @@ def check_observations(stats: dict, snapshot: Snapshot):
         fail("Неполный список областей подарков.")
 
 
-def _distance(a, b):
-    return ImageStat.Stat(ImageChops.difference(a, b)).rms[0]
+def _thumbnail(value):
+    pixels = base64.b64decode(value, validate=True)
+    if len(pixels) != 24 * 24:
+        fail("Некорректная миниатюра модели подарка.")
+    return Image.frombytes("L", (24, 24), pixels)
+
+
+def _distinct(previous, current):
+    # Stationary cards use the original full-image thresholds. During a short
+    # scroll a glint or an edge may be the only moving part. Require a change
+    # in the SAME area of the model, the Android screen and the decoded MP4.
+    tracked = current[2] is not None
+    limits = (2.0, 1.3, 2.0) if tracked else (2.0, 1.3)
+    diffs = [ImageChops.difference(previous[i], current[i]) for i in range(len(limits))]
+    if all(ImageStat.Stat(d).rms[0] > t for d, t in zip(diffs, limits, strict=True)):
+        return True
+    if tracked:
+        for x in range(0, 24, 8):
+            for y in range(0, 24, 8):
+                box = (x, y, x + 8, y + 8)
+                if all(ImageStat.Stat(d.crop(box)).rms[0] > t for d, t in zip(diffs, limits, strict=True)):
+                    return True
+    return False
 
 
 class Motion:
@@ -170,12 +191,17 @@ class Motion:
         for name, entries in stats["gifts"].items():
             e = next(row for row in plan["events"] if row["id"] == name)
             last = -1
+            # A rapidly scrolled gift may never settle on screen. Only allow
+            # earlier crops with evidence from the original Lottie bitmap.
+            tracking = bool(entries and "modelLuma" in entries[0])
+            earliest = e["atMs"] + (0 if tracking else plan["enterMs"])
             for sample in entries:
                 k = sample["frame"]
                 if (
                     k <= last
                     or k >= plan["frameCount"]
-                    or k * 1000 // plan["output"]["fps"] < e["atMs"] + plan["enterMs"]
+                    or k * 1000 // plan["output"]["fps"] < earliest
+                    or ("modelLuma" in sample) != tracking
                 ):
                     fail("Некорректный момент проверки подарка.")
                 last = k
@@ -189,33 +215,31 @@ class Motion:
             actual = (
                 image.crop((x, y, x + w, y + h)).resize((24, 24), Image.Resampling.BILINEAR).convert("L")
             )
-            native = Image.frombytes("L", (24, 24), base64.b64decode(sample["luma"], validate=True))
-            self.samples[name].append((native, actual))
+            native = _thumbnail(sample["luma"])
+            model = _thumbnail(sample["modelLuma"]) if "modelLuma" in sample else None
+            self.samples[name].append((native, actual, model))
 
     def finish(self):
         results = {}
         for name, samples in self.samples.items():
             selected = []
-            for ref, actual in samples:
-                if all(
-                    _distance(prior, ref) > 2.0 and _distance(prev, actual) > 1.3
-                    for prior, prev in selected
-                ):
-                    selected.append((ref, actual))
+            for sample in samples:
+                if all(_distinct(prior, sample) for prior in selected):
+                    selected.append(sample)
             if len(selected) < self.minimum:
-                fail("Не подтверждено движение модели подарка.", "MOTION_MISSING")
+                fail("Не подтверждено движение модели подарка.", "MOTION_MISSING", event=name)
             # Compression changes colors. Compare signed changes relative to the
             # same card's first sample to reject unrelated or frozen motion.
-            origin, decoded = selected[0]
+            origin, decoded, _ = selected[0]
             alignments = []
-            for ref, actual in selected[1:]:
+            for ref, actual, _ in selected[1:]:
                 a = [a - b for a, b in zip(ref.tobytes(), origin.tobytes(), strict=True)]
                 b = [a - b for a, b in zip(actual.tobytes(), decoded.tobytes(), strict=True)]
                 norm = (sum(x * x for x in a) * sum(y * y for y in b)) ** 0.5
                 alignments.append(sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0)
             aligned = sum(c > 0.42 for c in alignments)
             if aligned < self.minimum - 1:
-                fail("Движение модели не совпадает с нативной отрисовкой.", "MOTION_MISSING")
+                fail("Движение модели не совпадает с нативной отрисовкой.", "MOTION_MISSING", event=name)
             results[name] = {"distinct": len(selected), "aligned": aligned + 1}
         return results or "not_applicable"
 
