@@ -19,6 +19,7 @@ from miniapp.exports import Exports, request_render
 from miniapp.telegram_gifts import GiftError, TelegramGifts
 from miniapp.telegram_gifts import item as gift_item
 from studio.gift_transport import GIFT_REF
+from studio.video import DEVICES, FPS
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -506,7 +507,16 @@ class Handler(BaseHTTPRequestHandler):
                         collectible_details(item, self.server.manifest(item["asset"]))
                 if imports:
                     gifts.extend(imported_item(bundle) for bundle in imports.catalog(uid))
-                return self.reply(200, {"user": uid, "gifts": gifts, "telegramGifts": bool(imports)})
+                return self.reply(
+                    200,
+                    {
+                        "user": uid,
+                        "gifts": gifts,
+                        "telegramGifts": bool(imports),
+                        "devices": [{"id": key, **device._asdict()} for key, device in DEVICES.items()],
+                        "fps": FPS,
+                    },
+                )
             if path.startswith(("/app/gifts/", "/app/patterns/")):
                 ref = path.split("/", 3)[-1]
                 if imports and GIFT_REF.fullmatch(ref):

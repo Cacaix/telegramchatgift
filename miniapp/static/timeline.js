@@ -56,6 +56,24 @@ export function positionAt(events, ms) {
   return { count, previous, next: count < events.length ? count : -1 };
 }
 
+// As in the renderer, leave the previous insertion visible for its full 250 ms.
+// Returning elapsed time (including zero) makes pause and reverse seeks deterministic.
+export function peerTypingAt(scene, peer, ms, next) {
+  if (peer.status === "typing") return ms;
+  const lead = scene.output.typingMs;
+  const event = scene.events[next];
+  if (!lead || event?.kind !== "message" || event.senderId === scene.selfId) return null;
+  const earliest = next === 0 ? 0 : scene.events[next - 1].atMs + 250;
+  const start = Math.max(earliest, event.atMs - lead);
+  return ms >= start && ms < event.atMs ? ms - start : null;
+}
+
+export function dotScale(elapsed, i) {
+  const t = Math.max(0, elapsed - i * 150) % 800;
+  const p = Math.max(0, Math.min(t, 640 - t) / 320);
+  return (1.33 + p * (2 - p)) / 2.33;
+}
+
 export function adjacentFrame(ms, { fps, durationMs }, direction) {
   const frame = direction > 0 ? frameAt(ms + 1, fps) : frameAt(ms, fps) - 1;
   return Math.max(0, Math.min(durationMs, Math.floor((frame * 1000) / fps)));

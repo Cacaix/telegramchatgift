@@ -13,6 +13,10 @@ const titles = {
 const active = (job) => ["preparing", "rendering", "verifying", "cancelling"].includes(job?.status);
 const size = (job) => (job.bytes / 1048576).toFixed(1).replace(".", ",") + " МБ";
 const percent = (job) => Math.floor((job.frames * 100) / job.totalFrames) + "%";
+const format = (job) =>
+  [job.width && job.height ? job.width + " × " + job.height : "", job.fps + " fps"]
+    .filter(Boolean)
+    .join(" · ");
 const created = (job) => new Date(job.createdAt * 1000).toLocaleTimeString("ru-RU");
 const duration = (job) =>
   preciseTime(job.status === "ready" ? Math.round((job.totalFrames * 1000) / job.fps) : job.durationMs);
@@ -257,11 +261,22 @@ export function createVideoPanel({ modal, dismiss, more, getScene, correction, o
       resultUrl = URL.createObjectURL(blob);
       const video = el("video", "result");
       video.controls = video.playsInline = true;
+      video.onerror = () => {
+        if (!current.signal.aborted) {
+          video.replaceWith(
+            el(
+              "p",
+              "hint",
+              "Этот плеер не поддерживает формат ролика. Скачайте MP4 и откройте его в другом плеере.",
+            ),
+          );
+        }
+      };
       video.src = resultUrl;
       video.preload = "auto";
       content.replaceChildren(
         video,
-        el("p", "hint", "MP4 · 720 × 1600 · " + duration(job) + " · " + size(job)),
+        el("p", "hint", ["MP4", format(job), duration(job), size(job)].join(" · ")),
         videoActions(
           blob,
           resultUrl,
@@ -362,7 +377,9 @@ export function createVideoPanel({ modal, dismiss, more, getScene, correction, o
         }
         row.querySelector(".stack > span").textContent = titles[job.status] + " · " + duration(job);
         const description = active(job) ? percent(job) : job.status === "ready" ? size(job) : "";
-        row.querySelector("small").textContent = [created(job), description].filter(Boolean).join(" · ");
+        row.querySelector("small").textContent = [created(job), format(job), description]
+          .filter(Boolean)
+          .join(" · ");
         row.onclick = () => open(job, history);
         rows.delete(job.id);
       });

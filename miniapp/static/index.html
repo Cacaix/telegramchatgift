@@ -102,7 +102,7 @@
       <section class="preview">
         <div class="section-title">
           <h2>Предпросмотр</h2>
-          <span class="dimensions" id="dimensions"></span>
+          <button type="button" class="dimensions" id="dimensions" aria-label="Настройки экспорта"></button>
           <button
             class="ico"
             id="zoom"
@@ -115,7 +115,13 @@
           <div id="stageMark" hidden>ПОСТАНОВКА</div>
           <div class="chat-top">
             <span class="profile" id="profile"></span>
-            <div class="contact"><strong id="contact"></strong><small id="presence">Постановка</small></div>
+            <div class="contact">
+              <strong id="contact"></strong>
+              <small id="presence"></small>
+              <small id="typingStatus" class="typing-status" hidden>
+                <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>печатает
+              </small>
+            </div>
             <button
               id="editPeople"
               class="ico"

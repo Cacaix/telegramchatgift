@@ -424,8 +424,51 @@ h2 {
   line-height: 15px;
   flex-shrink: 0;
 }
-#presence.online {
+#presence.online,
+.contact .typing-status {
   color: #6ab3f3;
+}
+.typing-status,
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.typing-dots {
+  gap: 1.5px;
+}
+.typing-dots i {
+  background: currentColor;
+  border-radius: 50%;
+  width: 4.5px;
+  height: 4.5px;
+}
+.dimensions {
+  min-width: 0;
+  flex-shrink: 1;
+  gap: 4px;
+  height: 36px;
+  color: var(--blue);
+}
+.dimensions svg {
+  flex-shrink: 0;
+}
+.video-settings .check-line {
+  min-height: 32px;
+}
+.video-settings .inline {
+  align-items: flex-end;
+}
+.video-settings .inline > .check-line {
+  flex: 1.6;
+  min-height: 44px;
+}
+.video-settings .hint {
+  font-size: 13px;
+}
+.video-settings .format-note,
+.video-settings .compatibility {
+  margin-top: -8px;
 }
 .person-editor {
   display: grid;

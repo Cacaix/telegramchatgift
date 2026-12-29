@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE
+from studio.video import DEVICES, FPS
 
 ACTIVE = {"preparing", "rendering", "verifying", "cancelling"}
 HISTORY_LIMIT = 32
@@ -112,6 +113,8 @@ class Export:
     owner: str
     duration: int
     fps: int
+    device: str = "original"
+    even_width: bool = False
     id: str = field(default_factory=lambda: secrets.token_hex(16))
     created: int = field(default_factory=lambda: int(time.time()))
     status: str = "preparing"
@@ -128,12 +131,16 @@ class Export:
         return (self.duration * self.fps + 999) // 1000
 
     def describe(self, public_url):
+        spec = DEVICES[self.device].for_export(self.even_width)
         result = {
             "id": self.id,
             "createdAt": self.created,
             "status": self.status,
             "durationMs": self.duration,
             "fps": self.fps,
+            "device": self.device,
+            "width": spec.width,
+            "height": spec.height,
             "frames": self.frames,
             "totalFrames": self.total_frames,
             "bytes": self.size,
@@ -194,14 +201,19 @@ class Exports:
         # The handler holds the same slot as /app/render until the worker takes ownership.
         output = json.loads(body)["output"]
         duration, fps = output["durationMs"], output["fps"]
+        device = output.get("device", "original")
+        even_width = output.get("evenWidth", False)
         if (
             type(duration) is not int
             or not 1 <= duration <= 120000
             or type(fps) is not int
-            or fps not in (24, 30)
+            or fps not in FPS
+            or not isinstance(device, str)
+            or device not in DEVICES
+            or type(even_width) is not bool
         ):
             raise ValueError
-        job = Export(uid, duration, fps)
+        job = Export(uid, duration, fps, device, even_width)
         pending = job.describe(self.gateway.public_url)
         with self.lock:
             self._reap()

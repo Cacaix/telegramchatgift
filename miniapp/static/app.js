@@ -1,6 +1,8 @@
 import { $, button, el, field, icon, input, preciseTime, saveLink } from "./ui.js";
 import {
   adjacentFrame,
+  dotScale,
+  peerTypingAt,
   frameAt,
   giftFrame,
   keyIssue,
@@ -43,7 +45,7 @@ const sheet = $("#sheet"),
   main = $("main");
 let telegramGifts = false;
 let liveAvailable = false;
-let emojiGroups;
+let emojiGroups, devices, frameRates;
 let previewDrafts = [];
 let draft,
   storeKey,
@@ -156,14 +158,14 @@ function example() {
       { id: "me", name: "Саша" },
     ],
     keyboard: { mode: "off" },
-    output: { profile: "android-xhdpi-dark-v1", fps: 30, durationMs: 9000 },
+    output: { profile: "android-xhdpi-dark-v1", fps: 30, durationMs: 9000, typingMs: 1800 },
     events: [
       {
         id: "first",
         senderId: "peer",
         kind: "message",
         text: "У меня для тебя сюрприз!",
-        atMs: 0,
+        atMs: 1200,
         chatTime: "19:00",
       },
       {
@@ -171,13 +173,13 @@ function example() {
         senderId: "me",
         kind: "message",
         text: "Интересно, какой?",
-        atMs: 1500,
+        atMs: 2800,
         chatTime: "19:00",
       },
       {
         id: "surprise",
         senderId: "peer",
-        atMs: 3000,
+        atMs: 4300,
         chatTime: "19:01",
         ...(ref
           ? { kind: "gift", asset: ref, caption: "Для тебя, с любовью!" }
@@ -188,7 +190,7 @@ function example() {
         senderId: "me",
         kind: "message",
         text: "Вау! Спасибо!",
-        atMs: 6500,
+        atMs: 7000,
         chatTime: "19:01",
       },
     ],
@@ -203,8 +205,9 @@ function people() {
   );
 }
 const statuses = new Map([
-  ["", "Постановка"],
+  ["", "Без статуса"],
   ["online", "в сети"],
+  ["typing", "печатает"],
   ["demo", "демонстрация"],
   ["recently", "был недавно"],
   ["long_ago", "был давно"],
@@ -327,7 +330,6 @@ function validate(s) {
     s.purpose !== "private-demo" ||
     !["off", "live"].includes(s.keyboard?.mode) ||
     s.output?.profile !== "android-xhdpi-dark-v1" ||
-    ![24, 30].includes(s.output.fps) ||
     !Array.isArray(s.participants) ||
     s.participants.length !== 2 ||
     !Array.isArray(s.events)
@@ -335,6 +337,18 @@ function validate(s) {
     throw new Error(
       "Выберите сцену scene.v1 с двумя участниками, private-demo и клавиатурой off или live.",
     );
+  const output = s.output;
+  if (!frameRates.includes(output.fps) || ("device" in output && !devices.has(output.device)))
+    throw new Error("Проверьте модель экрана и частоту кадров в настройках видео.");
+  if ("evenWidth" in output && typeof output.evenWidth !== "boolean")
+    throw new Error("Для evenWidth укажите true или false.");
+  if ("showLabel" in output && typeof output.showLabel !== "boolean")
+    throw new Error("Для showLabel укажите true или false.");
+  if (
+    "typingMs" in output &&
+    (!Number.isInteger(output.typingMs) || output.typingMs < 0 || output.typingMs > 10000)
+  )
+    throw new Error("Для typingMs укажите целое число от 0 до 10 000 мс.");
   const validId = (id) => typeof id === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(id);
   const names = new Set(s.participants.map((p) => p.id));
   if (
@@ -551,11 +565,20 @@ function draw() {
     }),
   );
   portrait(peer, $("#profile"));
-  $("#presence").textContent = statuses.get(peer.status || "");
+  const showLabel = draft.output.showLabel !== false;
+  const topLabel = showLabel && !!(peer.status || draft.output.typingMs);
+  $("#presence").textContent = peer.status
+    ? statuses.get(peer.status)
+    : showLabel && !topLabel
+      ? "ПОСТАНОВКА"
+      : "";
   $("#presence").classList.toggle("online", peer.status === "online");
-  $("#stageMark").hidden = !peer.status;
+  $("#stageMark").hidden = !topLabel;
   $("#contact").textContent = peer.name;
-  $("#dimensions").textContent = "720 × 1600  ·  " + draft.output.fps + " fps";
+  const device = devices.get(draft.output.device ?? "original");
+  const format = device.name + " · " + draft.output.fps + " fps";
+  $("#dimensions").replaceChildren(el("span", "truncate", format), icon("down", 14));
+  $("#dimensions").title = format;
   $("#duration").textContent = preciseTime(draft.output.durationMs);
   $("#marks").replaceChildren(
     ...draft.events.map((e) => {
@@ -773,6 +796,17 @@ function seek(ms, reset = false) {
   if (reset) messages.replaceChildren();
   if (!messages.children.length) messages.append(el("div", "day", prettyDate(draft.chatDate)));
   const { count, previous, next } = positionAt(draft.events, ms);
+  const peer = draft.participants.find((p) => p.id !== draft.selfId);
+  const elapsed = peerTypingAt(draft, peer, ms, next);
+  $("#presence").hidden = elapsed !== null || !$("#presence").textContent;
+  $("#typingStatus").hidden = elapsed === null;
+  if (elapsed !== null) {
+    const dots = $("#typingStatus .typing-dots").children;
+    for (let i = 0; i < dots.length; i++) {
+      const scale = reduceMotion.matches ? 0.75 : dotScale(elapsed, i);
+      dots[i].style.transform = "scale(" + scale + ")";
+    }
+  }
   $("#previousEvent").disabled = previous < 0;
   $("#nextEvent").disabled = next < 0;
   followEvent(count, reset);
@@ -874,14 +908,45 @@ function submitForm(label, fn, extras = []) {
   };
   return { form, actions: el("div", "controls", ...extras, submit) };
 }
-function settings(focus) {
+function settings(focus, showPeople = !!focus) {
   modal("Настройки сцены");
   const next = clone(draft);
   const names = people().map((p) => input("text", p.name, { required: true, maxLength: 128 }));
   const date = input("date", draft.chatDate, { required: true, min: "1970-01-02", max: "2038-01-18" });
   const fps = el("select");
-  for (const n of [24, 30]) fps.append(new Option(n + " кадров/с", n));
+  for (const n of frameRates) fps.append(new Option(n + (n === 24 ? " кадра/с" : " кадров/с"), n));
   fps.value = draft.output.fps;
+  const model = el("select");
+  for (const device of devices.values()) model.append(new Option(device.name, device.id));
+  model.value = draft.output.device ?? "original";
+  const formatNote = el("p", "hint format-note");
+  const evenWidth = input("checkbox", "", { checked: !!draft.output.evenWidth });
+  const compatibility = el("label", "check-line compatibility", evenWidth, "Совместимость с плеерами");
+  function describeFormat() {
+    const { width, height } = devices.get(model.value);
+    const odd = width % 2 === 1;
+    compatibility.hidden = !odd;
+    const exact = odd && !evenWidth.checked;
+    const pixels = width + (odd && evenWidth.checked ? 1 : 0);
+    const note = exact
+      ? " · H.264 4:4:4. Не все плееры поддерживают этот формат."
+      : odd
+        ? " · H.264 4:2:0. Ширина увеличена на 1 пиксель."
+        : " · H.264";
+    formatNote.textContent = "MP4 · " + pixels + " × " + height + note;
+  }
+  model.onchange = evenWidth.onchange = describeFormat;
+  describeFormat();
+  const label = input("checkbox", "", { checked: draft.output.showLabel !== false });
+  const automatic = input("checkbox", "", { checked: !!draft.output.typingMs });
+  const lead = input("number", (draft.output.typingMs || 1800) / 1000, {
+    min: 0.001,
+    max: 10,
+    step: 0.001,
+    required: true,
+    disabled: !automatic.checked,
+  });
+  const typingNote = el("p", "hint");
   const length = input("number", draft.output.durationMs / 1000, {
     min: 0.25,
     step: 0.001,
@@ -903,10 +968,17 @@ function settings(focus) {
     people().forEach((p, i) => (next.participants.find((a) => a.id === p.id).name = names[i].value.trim()));
     next.chatDate = date.value;
     next.output.fps = Number(fps.value);
+    next.output.device = model.value;
+    if (!compatibility.hidden && evenWidth.checked) next.output.evenWidth = true;
+    else delete next.output.evenWidth;
+    next.output.showLabel = label.checked;
+    next.output.typingMs = automatic.checked ? Math.round(lead.value * 1000) : 0;
     next.output.durationMs = Math.round(length.value * 1000);
     commit(next);
   });
-  form.append(
+  const actors = el(
+    "div",
+    "stack",
     ...people().map((p, i) =>
       profileEditor(
         next.participants.find((a) => a.id === p.id),
@@ -917,14 +989,59 @@ function settings(focus) {
     ),
     field("Чей экран показывать", perspective),
     field("Дата в чате", date),
-    el("div", "inline", field("Длительность, с", length), field("Частота кадров", fps)),
-    el(
-      "p",
-      "hint",
-      "Вертикальное видео MP4, 720 × 1600. В шапке видны фото и статус собеседника. Пометка «ПОСТАНОВКА» сохраняется.",
-    ),
-    actions,
   );
+  const video = el(
+    "div",
+    "stack video-settings",
+    field("Модель экрана", model),
+    formatNote,
+    compatibility,
+    el("div", "inline", field("Длительность, с", length), field("Частота кадров", fps)),
+    el("label", "check-line", label, "Показывать «ПОСТАНОВКА»"),
+    el(
+      "div",
+      "inline",
+      el("label", "check-line", automatic, "«Печатает» перед входящими"),
+      field("Время, с", lead),
+    ),
+    typingNote,
+  );
+  function describeTyping() {
+    const peer = next.participants.find((p) => p.id !== perspective.value);
+    const always = peer?.status === "typing";
+    automatic.disabled = always;
+    lead.disabled = always || !automatic.checked;
+    const gap = next.events.some(
+      (e, i) =>
+        e.kind === "message" && e.senderId === peer.id && e.atMs > (i ? next.events[i - 1].atMs + 250 : 0),
+    );
+    typingNote.textContent = always
+      ? "Сейчас «печатает» видно весь ролик. Для автоматического режима смените статус во вкладке «Участники»."
+      : automatic.checked && !gap
+        ? "Оставьте паузу перед входящим сообщением, чтобы успел появиться статус."
+        : "Статус появится перед сообщением собеседника. Если пауза короче, время сократится.";
+  }
+  automatic.onchange = describeTyping;
+  actors.addEventListener("change", describeTyping);
+  describeTyping();
+  const tabs = el("div", "choice");
+  const videoTab = button("Видео", "", () => selectPanel(false));
+  const peopleTab = button("Участники", "", () => selectPanel(true));
+  tabs.append(videoTab, peopleTab);
+  function selectPanel(peopleActive) {
+    actors.hidden = !peopleActive;
+    video.hidden = peopleActive;
+    peopleTab.setAttribute("aria-pressed", String(peopleActive));
+    videoTab.setAttribute("aria-pressed", String(!peopleActive));
+  }
+  selectPanel(showPeople);
+  // Native constraints can fail on the other tab. Reveal the first invalid field.
+  form.addEventListener(
+    "invalid",
+    () => selectPanel(actors.contains(form.querySelector(":invalid"))),
+    true,
+  );
+  form.append(tabs, video, actors, actions);
   content.append(form);
   if (focus) names[people().findIndex((p) => p.id === focus)].focus();
 }
@@ -1310,7 +1427,8 @@ $("#redo").onclick = () => historyStep(redo, undo);
 $("#editTab").onclick = () => tab(false);
 $("#previewTab").onclick = () => tab(true);
 $("#more").onclick = more;
-$("#options").onclick = $("#editPeople").onclick = () => settings();
+$("#options").onclick = $("#dimensions").onclick = () => settings();
+$("#editPeople").onclick = () => settings(null, true);
 $("#addMessage").onclick = () => editEvent(-1);
 $("#addGift").onclick = $("#allGifts").onclick = () => picker();
 $("#close").onclick = dismiss;
@@ -1382,6 +1500,8 @@ async function start() {
       request("./app/catalog").then((response) => response.json()),
       request("./emoji.json").then((response) => response.json()),
     ]);
+    devices = new Map(data.devices.map((d) => [d.id, d]));
+    frameRates = data.fps;
     loadEmoji(emoji);
     emojiGroups = emoji;
     telegramGifts = data.telegramGifts === true;

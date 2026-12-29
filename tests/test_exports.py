@@ -231,12 +231,40 @@ class ExportTests(unittest.TestCase):
             self.assertFalse(self.gateway.downloads.items)
         self.assertEqual(job["eventId"], "long")
 
+    def test_video_metadata_is_frozen_for_each_job(self):
+        for device, width, height in [
+            ("iphone-16", 1179, 2556),
+            ("iphone-16", 1180, 2556),
+            ("iphone-16e", 1170, 2532),
+        ]:
+            output = {
+                "device": device,
+                "durationMs": 100,
+                "fps": 60,
+                "showLabel": False,
+                "evenWidth": width == 1180,
+            }
+            pending = self.request(body=json.dumps({"output": output}).encode(), expected=202)
+            job = self.wait_for("ready")
+            for item in (pending, job):
+                self.assertEqual(item["device"], device)
+                self.assertEqual((item["width"], item["height"]), (width, height))
+                self.assertEqual((item["fps"], item["totalFrames"]), (60, 6))
+        self.assertEqual([j["width"] for j in self.request()["exports"]], [1170, 1180, 1179])
+
     def test_request_validation_and_auth(self):
         self.request(uid=None, expected=401)
         self.request(body=SCENE, uid=None, expected=401)
         self.request(body=SCENE, uid=98, expected=403)
         self.request(body=SCENE, Origin="https://elsewhere.example", expected=403)
-        for data in (b"[]", b"{}", b"bad", SCENE.replace(b"250", b"true"), SCENE.replace(b"24", b"60")):
+        for data in (
+            b"[]",
+            b"{}",
+            b"bad",
+            SCENE.replace(b"250", b"true"),
+            SCENE.replace(b"24", b"120"),
+            b'{"output":{"durationMs":100,"fps":60,"device":"unknown"}}',
+        ):
             self.request(body=data, expected=400)
             self.assertFalse(self.gateway.slot.locked())
         self.assertEqual(self.request(), {"exports": []})

@@ -2,6 +2,7 @@
 !miniapp/*.py
 !miniapp/static/**
 !studio/gift_transport.py
+!studio/video.py
 !studio/resources/regular-gifts.json
 !studio/resources/emoji.json
 !studio/resources/Unicode-LICENSE.txt

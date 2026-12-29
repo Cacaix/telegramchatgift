@@ -5,6 +5,8 @@ import test from "node:test";
 
 import {
   adjacentFrame,
+  dotScale,
+  peerTypingAt,
   frameAt,
   giftFrame,
   loadEmoji,
@@ -62,7 +64,7 @@ test("older WebViews match complete keys before their shorter variants", async (
 
 test("preview and pause calculation use whole emoji keys even at the two-frame minimum", () => {
   const keys = ["Я", " ", "👌", "👍🏽", "🇷🇺", "❤️", "👩‍💻", "1️⃣", "👨‍👩‍👧‍👦", "A", "❤", "🥹", "!"];
-  for (const fps of [24, 30]) {
+  for (const fps of [24, 30, 60]) {
     const scene = example();
     scene.output.fps = fps;
     scene.events[1].text = keys.join("");
@@ -111,6 +113,46 @@ test("unavailable keys have a concrete explanation and do not disable other repl
   }
 });
 
+test("peer typing follows incoming messages, perspective, short pauses and seeks", () => {
+  const scene = JSON.parse(readFileSync(new URL("../docs/examples/iphone.scene.json", import.meta.url)));
+  const peer = scene.participants[1];
+  const at = (ms) => peerTypingAt(scene, peer, ms, positionAt(scene.events, ms).next);
+  assert.deepEqual([0, 899, 900, 2699, 2700, 3300, 7000, 1200].map(at), [
+    null,
+    null,
+    0,
+    1799,
+    null,
+    null,
+    null,
+    300,
+  ]);
+  scene.output.typingMs = 10000;
+  assert.equal(at(249), null);
+  assert.equal(at(250), 0);
+  scene.events[1].kind = "gift";
+  assert.equal(at(1500), null);
+  scene.selfId = "mira";
+  assert.equal(at(3000), 50);
+  scene.output.typingMs = 0;
+  assert.equal(at(3000), null);
+  peer.status = "typing";
+  assert.equal(at(0), 0);
+  assert.equal(at(4449), 4449);
+  assert.equal(at(5500), 5500);
+});
+
+test("three typing dots peak left to right and repeat on the video clock", () => {
+  for (const i of [0, 1, 2]) {
+    const peak = 320 + i * 150;
+    assert.equal(dotScale(peak, i), 1);
+    assert.ok(dotScale(peak, i) > dotScale(peak, (i + 1) % 3));
+    assert.equal(dotScale(peak + 800, i), 1);
+    assert.ok(dotScale(0, i) > 0);
+    assert.equal(dotScale(0, i), dotScale(peak + 320, i));
+  }
+});
+
 test("jump from a gap, directly on an event, before the first and after the last", () => {
   const events = [{ atMs: 200 }, { atMs: 1055 }, { atMs: 5000 }];
   assert.deepEqual(positionAt(events, 0), { count: 0, previous: -1, next: 0 });
@@ -122,7 +164,7 @@ test("jump from a gap, directly on an event, before the first and after the last
 });
 
 test("arrow keys step through exact frame timestamps in both directions", () => {
-  for (const fps of [24, 30]) {
+  for (const fps of [24, 30, 60]) {
     const output = { fps, durationMs: 8734 };
     let ms = 0;
     for (let frame = 1; frame < frameAt(output.durationMs, fps); frame++) {
@@ -138,7 +180,7 @@ test("arrow keys step through exact frame timestamps in both directions", () => 
 });
 
 test("seeking a looping gift uses the native clock and never renders a frame past the end", () => {
-  for (const fps of [24, 30]) {
+  for (const fps of [24, 30, 60]) {
     const output = { fps, durationMs: 9000 };
     const animation = (ms) => giftFrame(ms, output, 3201, 60, 127);
     assert.equal(animation(3201), 0);
@@ -153,7 +195,7 @@ test("seeking a looping gift uses the native clock and never renders a frame pas
 });
 
 test("minimal extra pauses account for frame rounding, shift each suffix once and keep chat clocks", () => {
-  for (const fps of [24, 30]) {
+  for (const fps of [24, 30, 60]) {
     for (const offset of [0, 1, 16, 33, 41, 234]) {
       const scene = example();
       scene.output.fps = fps;
