@@ -20,6 +20,7 @@ from miniapp.server import Gateway, Handler, preview_palette, public_origin, ver
 
 TOKEN = "fixture-only"
 SITE = "https://studio.example.org"
+SCENE = (Path(__file__).resolve().parents[1] / "docs/examples/gift-actions.scene.json").read_bytes()
 
 
 def signed(uid=25, age=0, token=TOKEN):
@@ -102,8 +103,9 @@ class MiniAppTests(unittest.TestCase):
         self.addCleanup(self.cleanup_files)
 
     def cleanup_files(self):
-        for item in self.gateway.downloads.items.values():
-            item.path.unlink(missing_ok=True)
+        for cache in (self.gateway.downloads, self.gateway.scene_files):
+            for item in cache.items.values():
+                item.path.unlink(missing_ok=True)
 
     def request(self, path, body=None, auth=True, method=None, **headers):
         link = http.client.HTTPConnection("127.0.0.1", self.gateway.server_port, timeout=4)
@@ -133,7 +135,14 @@ class MiniAppTests(unittest.TestCase):
             imports = re.findall(r'from\s+["\']\.(\/[\w-]+\.js)["\']', response.read().decode())
             pending.update(set(imports) - visited)
         self.assertTrue(
-            {"/videos.js", "/timeline.js", "/scene-tools.js", "/emoji-picker.js", "/gift-events.js"}
+            {
+                "/videos.js",
+                "/files.js",
+                "/timeline.js",
+                "/scene-tools.js",
+                "/emoji-picker.js",
+                "/gift-events.js",
+            }
             <= visited
         )
         actions = self.request("/gift-actions.json", auth=False)
@@ -240,6 +249,8 @@ class MiniAppTests(unittest.TestCase):
             doc = json.loads(self.request("/app/catalog").read())
             self.assertEqual(doc["gifts"][0]["asset"], "star@1")
             self.assertIn(b'src="./app.js"', self.request("/", auth=False).read())
+            file = json.loads(self.request("/app/scene-file", SCENE).read())
+            self.assertTrue(file["downloadUrl"].startswith(SITE + "/telegramchat/downloads/"))
         response = self.request("/app/render", b"ok", Origin=SITE)
         self.assertEqual(response.read(), b"ftypmdat")
         self.assertTrue(response.getheader("X-Download-URL").startswith(SITE + "/telegramchat/downloads/"))
@@ -466,6 +477,115 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(self.request("/app/send-video", body).status, 404)
         self.assertEqual(send.call_count, 2)
 
+    def scene_path(self, data=SCENE):
+        response = self.request("/app/scene-file", data, Origin=SITE)
+        self.assertEqual(response.status, 201)
+        file = json.loads(response.read())
+        self.assertEqual(file["bytes"], len(data))
+        self.assertEqual(file["expiresIn"], 600)
+        self.assertRegex(file["downloadUrl"], re.escape(SITE) + r"/downloads/[a-f0-9]{48}\.json$")
+        return urlsplit(file["downloadUrl"]).path
+
+    def test_signed_json_backup_retains_original_bytes_even_while_rendering(self):
+        with (
+            self.gateway.slot,
+            patch.object(self.gateway, "upstream", side_effect=AssertionError("Renderer contacted")),
+        ):
+            path = self.scene_path()
+        self.assertFalse(self.gateway.downloads.items)
+        self.assertEqual(self.gateway.exports.recent("25"), [])
+        self.assertEqual(self.request(path, auth=False, method="OPTIONS").status, 204)
+        head = self.request(path, auth=False, method="HEAD")
+        self.assertEqual(head.status, 200)
+        self.assertEqual(head.read(), b"")
+        self.assertEqual(int(head.getheader("Content-Length")), len(SCENE))
+        self.assertEqual(head.getheader("Content-Type"), "application/json")
+        self.assertEqual(head.getheader("Content-Disposition"), 'attachment; filename="chat.scene.json"')
+        self.assertEqual(head.getheader("Cache-Control"), "private, no-store")
+        self.assertEqual(head.getheader("Access-Control-Allow-Origin"), "https://web.telegram.org")
+        self.assertEqual(head.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(self.request(path, auth=False).read(), SCENE)
+        part = self.request(path, auth=False, Range="bytes=0-127")
+        self.assertEqual(part.status, 206)
+        self.assertEqual(part.read(), SCENE[:128])
+        self.assertEqual(self.request(path.replace(".json", ".mp4"), auth=False).status, 404)
+
+    @patch("miniapp.server.http.client.HTTPSConnection")
+    def test_scene_sent_as_json_once_only_to_its_verified_owner(self, connection):
+        path = self.scene_path()
+        route = "/app/send-scene"
+        key = Path(path).stem
+        body = json.dumps({"key": key}).encode()
+        self.gateway.allowed.add(26)
+        self.assertEqual(self.request(route, body, auth=False).status, 401)
+        self.assertEqual(self.request(route, body, Authorization="tma " + signed(uid=26)).status, 404)
+        self.assertEqual(self.request(route, json.dumps({"key": key, "chat_id": 26}).encode()).status, 400)
+        self.assertEqual(self.request("/app/send-video", body).status, 404)
+        with self.gateway.delivery_slot:
+            self.assertEqual(self.request(route, body).status, 429)
+        connection.assert_not_called()
+        bot = connection.return_value
+        response = bot.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"ok":true}'
+        for _ in range(2):
+            self.assertEqual(json.loads(self.request(route, body).read()), {"ok": True})
+        connection.assert_called_once_with("api.telegram.org", timeout=90)
+        bot.putrequest.assert_called_once_with("POST", f"/bot{TOKEN}/sendDocument")
+        headers = dict(call.args for call in bot.putheader.call_args_list)
+        data = bot.endheaders.call_args.args[0] + b"".join(call.args[0] for call in bot.send.call_args_list)
+        self.assertEqual(int(headers["Content-Length"]), len(data))
+        self.assertIn(b'name="chat_id"\r\n\r\n25\r\n', data)
+        self.assertIn(
+            b'filename="chat.scene.json"\r\nContent-Type: application/json\r\n\r\n' + SCENE + b"\r\n", data
+        )
+        self.assertEqual(self.request(path, auth=False).read(), SCENE)
+
+    def test_scene_backup_rejects_bad_launch_bad_payload_and_disallowed_origin(self):
+        route = "/app/scene-file"
+        self.assertEqual(self.request(route, SCENE, auth=False).status, 401)
+        self.assertEqual(self.request(route, SCENE, Origin="https://elsewhere.example").status, 403)
+        self.assertEqual(self.request(route, SCENE, Authorization="tma " + signed(age=3700)).status, 401)
+        self.assertEqual(self.request(route, SCENE, Authorization="tma " + signed(uid=27)).status, 403)
+        self.assertEqual(self.request(route, SCENE, **{"Content-Type": "text/plain"}).status, 415)
+        for data in (
+            b"null",
+            b"[]",
+            b"not-json",
+            b'{"schema":"scene.v1"}',
+            SCENE.replace(b"private-demo", b"public-demo"),
+            SCENE.replace(b"scene.v1", b"scene.v2"),
+            b'{"id":"other",' + SCENE.lstrip()[1:],
+            b"\xff" + SCENE,
+        ):
+            self.assertEqual(self.request(route, data).status, 400)
+        self.assertFalse(self.gateway.scene_files.items)
+        with patch("miniapp.server.MAX_SCENE", len(SCENE) - 1):
+            self.assertEqual(self.request(route, SCENE).status, 413)
+        with patch("miniapp.server.tempfile.NamedTemporaryFile", side_effect=OSError):
+            self.assertEqual(self.request(route, SCENE).status, 503)
+
+    @patch("miniapp.server.send_document", return_value="BOT_CHAT_UNAVAILABLE")
+    def test_json_delivery_retries_expiry_and_cache_are_independent_of_mp4(self, send):
+        video = self.ready_video()
+        with patch.object(self.gateway.scene_files, "limit", len(SCENE)):
+            old = self.scene_path()
+            path = self.scene_path()
+        self.assertEqual(self.request(old, auth=False).status, 404)
+        self.assertEqual(self.request(video, auth=False).read(), b"ftypmdat")
+        route = "/app/send-scene"
+        self.assertEqual(self.request(route, json.dumps({"key": Path(video).stem}).encode()).status, 404)
+        body = json.dumps({"key": Path(path).stem}).encode()
+        self.assertEqual(json.loads(self.request(route, body).read())["code"], "BOT_CHAT_UNAVAILABLE")
+        send.return_value = "SENT"
+        self.assertEqual(self.request(route, body).status, 200)
+        disk = self.gateway.scene_files.items[Path(path).stem].path
+        with patch("miniapp.server.time.monotonic", return_value=time.monotonic() + 601):
+            self.assertEqual(self.request(path, auth=False).status, 404)
+            self.assertEqual(self.request(route, body).status, 404)
+        self.assertFalse(disk.exists())
+        self.assertEqual(send.call_count, 2)
+
     def test_local_mode_needs_localhost_and_writes_no_video(self):
         self.gateway = self.enterContext(
             serve(
@@ -479,6 +599,9 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(self.request("/app/catalog", auth=False).status, 403)
         headers = {"Host": "127.0.0.1:8081", "auth": False}
         self.assertNotIn(b"telegram-web-app.js", self.request("/", **headers).read())
+        self.assertEqual(self.request("/app/scene-file", SCENE, **headers).status, 404)
+        self.assertEqual(self.request("/app/send-scene", b"{}", **headers).status, 404)
+        self.assertFalse(self.gateway.scene_files.items)
         self.assertEqual(json.loads(self.request("/app/catalog", **headers).read())["user"], "local")
         response = self.request("/app/render", b"ok", **headers)
         self.assertEqual(response.read(), b"ftypmdat")

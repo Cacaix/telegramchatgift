@@ -1,4 +1,4 @@
-import { $, button, el, field, icon, input, preciseTime, saveLink } from "./ui.js";
+import { $, button, el, field, icon, input, preciseTime } from "./ui.js";
 import {
   adjacentFrame,
   dotScale,
@@ -24,6 +24,7 @@ import {
 } from "./gift-events.js";
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
+import { saveScene, SCENE_LIMIT } from "./files.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
 const prettyDate = (s) =>
@@ -52,6 +53,7 @@ const sheet = $("#sheet"),
   content = $("#content"),
   main = $("main");
 let telegramGifts = false;
+let telegramSession = false;
 let liveAvailable = false;
 let emojiGroups, devices, frameRates, giftRules;
 let previewDrafts = [];
@@ -1361,12 +1363,8 @@ function more() {
       "Сохранить JSON",
       "list-action",
       () => {
-        const url = URL.createObjectURL(
-          new Blob([JSON.stringify(draft, null, 2)], { type: "application/json" }),
-        );
-        saveLink(url, "chat.scene.json");
-        setTimeout(() => URL.revokeObjectURL(url), 12000);
-        dismiss();
+        modal("Сохранить JSON", more);
+        saveScene(draft, telegramSession, content);
       },
       "download",
     ),
@@ -1504,7 +1502,7 @@ $("#import").onchange = async (e) => {
   e.target.value = "";
   if (!file) return;
   try {
-    if (file.size > 1048576) throw new Error("Выберите JSON размером до 1 МБ.");
+    if (file.size > SCENE_LIMIT) throw new Error("Выберите JSON размером до 1 МБ.");
     const doc = JSON.parse(await file.text());
     commit(doc, { preserveKeyboard: true });
   } catch (err) {
@@ -1546,6 +1544,7 @@ async function start() {
     loadEmoji(emoji);
     emojiGroups = emoji;
     telegramGifts = data.telegramGifts === true;
+    telegramSession = data.user !== "local";
     gifts = new Map(data.gifts.map((item) => [item.asset, item]));
     storeKey = "chat-studio.v1." + data.user;
     draft = example();

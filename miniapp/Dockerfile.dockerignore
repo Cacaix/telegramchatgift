@@ -1,6 +1,8 @@
 **
 !miniapp/*.py
 !miniapp/static/**
+!studio/errors.py
+!studio/wire.py
 !studio/gift_transport.py
 !studio/video.py
 !studio/resources/regular-gifts.json

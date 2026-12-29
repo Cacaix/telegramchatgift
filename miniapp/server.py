@@ -18,8 +18,10 @@ from urllib.parse import parse_qsl, urlsplit
 from miniapp.exports import Exports, request_render
 from miniapp.telegram_gifts import GiftError, TelegramGifts
 from miniapp.telegram_gifts import item as gift_item
+from studio.errors import Problem
 from studio.gift_transport import GIFT_REF
 from studio.video import DEVICES, FPS
+from studio.wire import parse
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -27,6 +29,7 @@ FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/api.js": ("api.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+    "/files.js": ("files.js", "text/javascript; charset=utf-8"),
     "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/emoji-picker.js": ("emoji-picker.js", "text/javascript; charset=utf-8"),
@@ -51,7 +54,10 @@ FILES = {
     "/cyrillic.woff2": ("cyrillic.woff2", "font/woff2"),
 }
 ASSET = re.compile(r"[a-z][a-z0-9_-]{0,63}@[1-9][0-9]{0,63}")
-DOWNLOAD = re.compile(r"/downloads/([a-f0-9]{48})\.mp4")
+DOWNLOAD = re.compile(r"/downloads/([a-f0-9]{48})\.(mp4|json)")
+DOCUMENTS = {"mp4": ("chat.mp4", "video/mp4"), "json": ("chat.scene.json", "application/json")}
+MAX_SCENE = 1024 * 1024
+LINK_TTL = 600
 CANCEL = re.compile(r"/app/exports/([a-f0-9]{32})/cancel")
 MAX_VIDEO = int(os.getenv("MINIAPP_VIDEO_MIB", "96")) * 1024 * 1024
 MAX_SAVED = int(os.getenv("MINIAPP_CACHE_MIB", "240")) * 1024 * 1024
@@ -78,13 +84,14 @@ def byte_range(value, size):
     return start, end
 
 
-def send_document(token, uid, stream, size):
-    """Stream the verified MP4 into the requesting user's private bot chat."""
+def send_document(token, uid, stream, size, kind="mp4"):
+    """Send only to the requesting user's private chat, with a server-selected file type."""
+    filename, mime = DOCUMENTS[kind]
     boundary = secrets.token_hex(24)
     header = (
         f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{uid}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="chat.mp4"\r\n'
-        "Content-Type: video/mp4\r\n\r\n"
+        f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{filename}"\r\n'
+        f"Content-Type: {mime}\r\n\r\n"
     ).encode()
     trailer = f"\r\n--{boundary}--\r\n".encode()
     conn = http.client.HTTPSConnection("api.telegram.org", timeout=90)
@@ -199,7 +206,8 @@ class Download:
 class Downloads:
     """Short-lived capability URLs for Telegram's native download dialog."""
 
-    def __init__(self):
+    def __init__(self, limit=None):
+        self.limit = limit
         self.items = {}
         self.lock = threading.Lock()
 
@@ -211,14 +219,17 @@ class Downloads:
                     del self.items[key]
 
     def publish(self, key, path, owner):
+        size = path.stat().st_size
+        limit = self.limit if self.limit is not None else MAX_SAVED
+        if size > limit:
+            raise OSError("File too large for this cache")
         with self.lock:
             while (
                 len(self.items) >= 8
-                or sum(item.path.stat().st_size for item in self.items.values()) + path.stat().st_size
-                > MAX_SAVED
+                or sum(item.path.stat().st_size for item in self.items.values()) + size > limit
             ):
                 self.items.pop(next(iter(self.items))).path.unlink(missing_ok=True)
-            self.items[key] = Download(time.monotonic() + 600, path, owner)
+            self.items[key] = Download(time.monotonic() + LINK_TTL, path, owner)
             return self.items[key].deadline
 
     def open(self, key, owner=None):
@@ -254,6 +265,8 @@ class Gateway(ThreadingHTTPServer):
         if self.api.scheme != "http" or not self.api.hostname or self.api.path not in ("", "/"):
             raise ValueError("STUDIO_API must point to the internal HTTP renderer")
         self.downloads = Downloads()
+        # A series of JSON saves must never evict a ready video or occupy the renderer.
+        self.scene_files = Downloads(limit=2 * MAX_SCENE)
         self.slot = threading.Lock()
         self.exports = Exports(self, MAX_VIDEO)
         self.delivery_slot = threading.Lock()
@@ -261,6 +274,7 @@ class Gateway(ThreadingHTTPServer):
 
     def service_actions(self):
         self.downloads.reap()
+        self.scene_files.reap()
         self.exports.reap()
 
     def upstream(self):
@@ -406,8 +420,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Range")
         self.end_headers()
 
-    def download(self, key):
-        _, stream = self.server.downloads.open(key)
+    def files(self, kind):
+        return self.server.scene_files if kind == "json" else self.server.downloads
+
+    def download(self, key, kind):
+        filename, mime = DOCUMENTS[kind]
+        _, stream = self.files(kind).open(key)
         if not stream:
             return self.reply(404, {"code": "EXPIRED"})
         with stream:
@@ -427,9 +445,11 @@ class Handler(BaseHTTPRequestHandler):
             if part:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(remaining))
-            self.send_header("Content-Disposition", 'attachment; filename="chat.mp4"')
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Access-Control-Allow-Origin", TELEGRAM_WEB)
             self.send_header(
                 "Access-Control-Expose-Headers", "Content-Disposition, Content-Range, Accept-Ranges"
@@ -442,7 +462,48 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
 
-    def send_video(self, uid, body):
+    def save_scene(self, uid, body):
+        # Keep the original UTF-8 bytes, including whitespace. A backup should
+        # also work with missing assets and when the renderer is unavailable.
+        try:
+            scene = parse(body)
+            if (
+                scene.get("schema") != "scene.v1"
+                or scene.get("purpose") != "private-demo"
+                or not isinstance(scene.get("id"), str)
+                or not isinstance(scene.get("selfId"), str)
+                or not isinstance(scene.get("participants"), list)
+                or len(scene["participants"]) != 2
+                or not isinstance(scene.get("output"), dict)
+                or not isinstance(scene.get("keyboard"), dict)
+                or not isinstance(scene.get("events"), list)
+                or not 1 <= len(scene["events"]) <= 200
+                or not all(isinstance(e, dict) for e in scene["events"] + scene["participants"])
+            ):
+                raise ValueError
+        except (Problem, ValueError):
+            return self.reply(400, {"code": "BAD_INPUT"})
+        key = secrets.token_hex(24)
+        path = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False) as file:
+                path = Path(file.name)
+                file.write(body)
+            self.server.scene_files.publish(key, path, uid)
+        except OSError:
+            if path:
+                path.unlink(missing_ok=True)
+            return self.reply(503, {"code": "SCENE_UNAVAILABLE"})
+        return self.reply(
+            201,
+            {
+                "downloadUrl": f"{self.server.public_url}/downloads/{key}.json",
+                "bytes": len(body),
+                "expiresIn": LINK_TTL,
+            },
+        )
+
+    def send_file(self, uid, body, kind):
         try:
             payload = json.loads(body)
             key = payload["key"]
@@ -453,13 +514,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.delivery_slot.acquire(blocking=False):
             return self.reply(429, {"code": "DELIVERY_BUSY"})
         try:
-            result = self.deliver(uid, key)
+            result = self.deliver(uid, key, kind)
         finally:
             self.server.delivery_slot.release()
         self.reply(*result)
 
-    def deliver(self, uid, key):
-        item, stream = self.server.downloads.open(key, uid)
+    def deliver(self, uid, key, kind):
+        item, stream = self.files(kind).open(key, uid)
         if not stream:
             return 404, {"code": "EXPIRED"}
         with stream:
@@ -467,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
             if size > MAX_DOCUMENT:
                 return 413, {"code": "DOCUMENT_LIMIT"}
             if not item.delivered:
-                result = send_document(self.server.token, uid, stream, size)
+                result = send_document(self.server.token, uid, stream, size, kind)
                 if result != "SENT":
                     return 502, {"code": result}
                 item.delivered = True
@@ -495,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         match = DOWNLOAD.fullmatch(path)
         if match:
-            return self.download(match[1])
+            return self.download(match[1], match[2])
         uid = self.user()
         if not uid:
             return
@@ -557,10 +618,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         imports = self.server.imports
         importing = self.path == "/app/telegram-gifts" and imports is not None
-        sending = self.path == "/app/send-video" and self.server.token
+        saving = self.path == "/app/scene-file" and self.server.token
+        sending = (
+            {"/app/send-video": "mp4", "/app/send-scene": "json"}.get(self.path)
+            if self.server.token
+            else None
+        )
         exporting = self.path == "/app/exports"
         cancelling = CANCEL.fullmatch(self.path)
-        if self.path != "/app/render" and not any((exporting, cancelling, importing, sending)):
+        if self.path != "/app/render" and not any((exporting, cancelling, importing, sending, saving)):
             return self.reply(404, {"code": "NOT_FOUND"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"code": "CONTENT_TYPE"})
@@ -569,7 +635,7 @@ class Handler(BaseHTTPRequestHandler):
             "Transfer-Encoding" in self.headers
             or len(lengths) != 1
             or not re.fullmatch(r"[0-9]{1,7}", lengths[0])
-            or not 0 < int(lengths[0]) <= 1048576
+            or not 0 < int(lengths[0]) <= MAX_SCENE
         ):
             return self.reply(413, {"code": "BODY_LIMIT"})
         body = self.rfile.read(int(lengths[0]))
@@ -582,8 +648,10 @@ class Handler(BaseHTTPRequestHandler):
             if not status:
                 return self.reply(404, {"code": "NOT_FOUND"})
             return self.reply(200, status)
+        if saving:
+            return self.save_scene(uid, body)
         if sending:
-            return self.send_video(uid, body)
+            return self.send_file(uid, body, sending)
         if importing:
             try:
                 payload = json.loads(body)

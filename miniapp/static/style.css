@@ -1470,15 +1470,50 @@ textarea {
   background: #0e151d;
   border-radius: 14px;
 }
-.video-actions {
+.scene-filename {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.scene-filename svg {
+  color: var(--blue);
+}
+.scene-filename .hint {
+  margin-left: auto;
+  font-weight: 450;
+}
+.scene-copy {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+}
+.scene-copy button {
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--blue);
+}
+.scene-copy .hint:empty {
+  display: none;
+}
+.scene-copy textarea {
+  min-height: 130px;
+  font: 12px/1.5 monospace;
+}
+.file-actions {
   display: grid;
   gap: 9px;
   text-align: center;
 }
-.video-actions .hint {
+.file-actions .hint {
   font-size: 13px;
 }
-.video-actions .spin {
+.file-actions .hint .spin {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.file-actions .spin {
   width: 18px;
   height: 18px;
   border-width: 2px;
