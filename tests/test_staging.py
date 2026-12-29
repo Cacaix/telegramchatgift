@@ -83,6 +83,69 @@ class StageTest(unittest.TestCase):
                 previous = send
             self.assertIsNone(next(changes, None))
 
+    def test_fixed_speed_and_override_share_the_preview_clock(self):
+        doc = example("typing-speed")
+        plan = self.plan(doc)
+        self.assertEqual(plan["keyboard"], doc["keyboard"])
+        changes = plan["draftChanges"]
+        self.assertEqual(
+            [x.get("pressFrame") for x in changes],
+            [*range(15, 90, 15), None, *range(129, 165, 3), None],
+        )
+        self.assertEqual(
+            [x["atMs"] for x in changes],
+            [600, 1100, 1600, 2100, 2600, 3000, *range(4366, 5500, 100), 5500],
+        )
+        self.assertEqual(changes[4]["text"], "Иду 👋")
+        self.assertEqual(changes[4]["cursorUtf16"], 6)
+        self.assertEqual(changes[-2]["text"], "Уже у двери!")
+
+    def test_fixed_speed_requires_the_full_interval_at_each_export_fps(self):
+        doc = example("live")
+        doc["events"] = doc["events"][:2]
+        doc["events"][0]["atMs"] = 57
+        row = doc["events"][1]
+        row["text"] = "👩🏿‍💻 👍🏽🇷🇺1️⃣"
+        for fps in FPS:
+            doc["output"]["fps"] = fps
+            start = first_frame(57, fps) + 1
+            for rate in range(1, 13):
+                doc["keyboard"] = {"mode": "live", "replyIds": ["hello"], "keysPerSecond": rate}
+                span = (5 * fps + rate - 1) // rate
+                row["atMs"] = (start + span - 1) * 1000 // fps + 1
+                steps = self.plan(doc)["draftChanges"]
+                self.assertEqual(len(steps), 6)
+                self.assertEqual(steps[-2]["text"], row["text"])
+                self.assertEqual(steps[-1]["atMs"], row["atMs"])
+                for i, step in enumerate(steps[:-1]):
+                    down = start + i * span // 5
+                    self.assertEqual(step["pressFrame"], down)
+                    released = first_frame(step["atMs"], fps)
+                    self.assertLess(down, released)
+                    self.assertLessEqual(released, down + first_frame(100, fps))
+                    self.assertLess(released, start + (i + 1) * span // 5)
+                row["atMs"] -= 1
+                self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/1/atMs")
+
+    def test_invalid_or_unbound_keyboard_speeds(self):
+        doc = example("live")
+        keyboard = doc["keyboard"]
+        for rate in (True, None, 0, -1, 13, 1.5, "6"):
+            keyboard["keysPerSecond"] = rate
+            self.problem(doc, "BAD_INPUT", "/keyboard/keysPerSecond")
+            del keyboard["keysPerSecond"]
+            keyboard["replySpeeds"] = {"hello": rate}
+            self.problem(doc, "BAD_INPUT", "/keyboard/replySpeeds/hello")
+            del keyboard["replySpeeds"]
+        for speeds in ([], 2, None, "6"):
+            keyboard["replySpeeds"] = speeds
+            self.problem(doc, "BAD_INPUT", "/keyboard/replySpeeds")
+        for ref in ("intro", "unknown"):
+            keyboard["replySpeeds"] = {ref: 5}
+            self.problem(doc, "DRAFT_MISMATCH", f"/keyboard/replySpeeds/{ref}")
+        doc["keyboard"] = {"mode": "off", "keysPerSecond": 5}
+        self.problem(doc, "BAD_INPUT")
+
     def test_live_emoji_keys_are_atomic_and_advance_android_cursor(self):
         for fps in FPS:
             doc = example("live")

@@ -1,0 +1,24 @@
+{
+  "schema": "scene.v1",
+  "id": "typing-speed",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "selfId": "me",
+  "participants": [
+    { "id": "friend", "name": "Мира", "status": "online" },
+    { "id": "me", "name": "Саша" }
+  ],
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 30, "durationMs": 6500 },
+  "keyboard": {
+    "mode": "live",
+    "replyIds": ["on-my-way", "here"],
+    "keysPerSecond": 10,
+    "replySpeeds": { "on-my-way": 2 }
+  },
+  "events": [
+    { "id": "hello", "kind": "message", "senderId": "friend", "atMs": 0, "chatTime": "19:00", "text": "Ты скоро?" },
+    { "id": "on-my-way", "kind": "message", "senderId": "me", "atMs": 3000, "chatTime": "19:00", "text": "Иду 👋" },
+    { "id": "question", "kind": "message", "senderId": "friend", "atMs": 4000, "chatTime": "19:01", "text": "Тебя встретить?" },
+    { "id": "here", "kind": "message", "senderId": "me", "atMs": 5500, "chatTime": "19:01", "text": "Уже у двери!" }
+  ]
+}

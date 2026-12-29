@@ -1225,6 +1225,42 @@ textarea {
   cursor: default;
   color: var(--dim);
 }
+.typing-speed {
+  display: grid;
+  gap: 7px;
+}
+.typing-speed .section-title,
+.section-title.typing-heading {
+  justify-content: space-between;
+  height: auto;
+  margin-bottom: 0;
+  font-size: 15px;
+  font-weight: 550;
+}
+.speed-value {
+  color: var(--blue);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.typing-speed .speed-presets button {
+  min-height: 40px;
+  font-size: 13px;
+  padding-inline: 3px;
+  flex: auto;
+}
+.typing-speed input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+  height: 32px;
+}
+.typing-speed:has(button:first-child[aria-pressed="true"]) input {
+  accent-color: var(--dim);
+}
+.section-title.typing-heading {
+  margin-block: -9px -10px;
+}
 .typing-list {
   overflow: auto;
   max-height: 35dvh;
@@ -1233,16 +1269,46 @@ textarea {
   border-radius: 14px;
   scrollbar-width: thin;
 }
-.typing-list .check-line {
-  padding: 12px;
+.typing-reply {
+  display: flex;
+  align-items: center;
+  padding-inline: 12px;
+  gap: 8px;
 }
-.typing-list .check-line + .check-line {
+.typing-reply + .typing-reply {
   border-top: 1px solid var(--line);
+}
+.typing-reply .check-line {
+  min-width: 0;
+  flex: 1;
+  padding-block: 11px;
+}
+.reply-speed {
+  width: auto;
+  padding: 6px;
+  min-height: 40px;
+  font-size: 14px;
+}
+@media (max-width: 380px) {
+  .typing-speed .speed-presets button {
+    font-size: 12px;
+    padding-inline: 1px;
+  }
+  .typing-reply {
+    padding-inline: 8px;
+  }
+  .typing-reply .check-line {
+    gap: 7px;
+  }
 }
 #content > .hint:empty {
   display: none;
 }
-.typing-list + p {
+.reset-speed {
+  align-self: flex-start;
+  margin-block: -9px;
+}
+.reset-speed + p {
   line-height: 1.45;
 }
 textarea {

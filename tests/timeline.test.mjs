@@ -5,6 +5,7 @@ import test from "node:test";
 
 import {
   adjacentFrame,
+  checkTypingSpeed,
   dotScale,
   peerTypingAt,
   frameAt,
@@ -223,6 +224,97 @@ test("minimal extra pauses account for frame rounding, shift each suffix once an
       assert.deepEqual(again.scene, next);
     }
   }
+});
+
+test("the speed example releases at the same frames as the renderer and round-trips through JSON", () => {
+  const scene = JSON.parse(
+    readFileSync(new URL("../docs/examples/typing-speed.scene.json", import.meta.url)),
+  );
+  const plan = planTyping(scene, new Set(scene.keyboard.replyIds));
+  assert.equal(plan.shift, 0);
+  assert.deepEqual(plan.scene, scene);
+  assert.deepEqual(
+    typingSlots(scene).map(({ start, span, rate }) => [start, span, rate]),
+    [
+      [15, 75, 2],
+      [129, 36, 10],
+    ],
+  );
+  const steps = typingSteps(JSON.parse(JSON.stringify(plan.scene)));
+  assert.deepEqual(
+    steps.map(({ at }) => at),
+    [
+      600, 1100, 1600, 2100, 2600, 3000, 4366, 4466, 4566, 4666, 4766, 4866, 4966, 5066, 5166, 5266, 5366,
+      5466, 5500,
+    ],
+  );
+  assert.equal(steps[4].text, "Иду 👋");
+  assert.equal(steps[5].text, "");
+  assert.equal(steps.at(-2).text, "Уже у двери!");
+});
+
+test("fixed speeds reserve just enough whole frames at all export rates, including complex emoji", () => {
+  for (const fps of [24, 30, 60]) {
+    for (let rate = 1; rate <= 12; rate++) {
+      const scene = example();
+      scene.output.fps = fps;
+      scene.events[0].atMs = 57;
+      Object.assign(scene.events[1], { text: "👩🏿‍💻 👍🏽🇷🇺1️⃣", atMs: 307 });
+      const { scene: next, shift } = planTyping(scene, new Set(["reply"]), { keysPerSecond: rate });
+      const [slot] = typingSlots(next);
+      assert.equal(slot.span, Math.ceil((5 * fps) / rate));
+      assert.equal(slot.reason, "");
+      assert.equal(slot.start, frameAt(57, fps) + 1);
+      assert.equal(frameAt(slot.e.atMs - 1, fps), slot.start + slot.span - 1);
+      assert.equal(next.events[2].atMs, scene.events[2].atMs + shift);
+      const steps = typingSteps(next);
+      assert.equal(steps.length, 6);
+      assert.equal(steps[4].text, slot.e.text);
+      for (let i = 0; i < 5; i++) {
+        const release = frameAt(steps[i].at, fps);
+        const down = slot.start + Math.floor((i * slot.span) / 5);
+        assert.ok(release > down && release <= down + frameAt(100, fps));
+        assert.ok(release < slot.start + Math.floor(((i + 1) * slot.span) / 5));
+      }
+      assert.equal(planTyping(next, new Set(["reply"])).shift, 0);
+    }
+  }
+});
+
+test("editing a paced message requests a pause without losing speed, moving events or enabling excluded replies", () => {
+  const selected = new Set(["reply"]);
+  const { scene } = planTyping(example(), selected, { keysPerSecond: 4, replySpeeds: { reply: 9 } });
+  const next = structuredClone(scene);
+  next.events[1].text += " А можно ещё подробнее?";
+  assert.equal(setTyping(next, scene), true);
+  assert.deepEqual(next.keyboard, scene.keyboard);
+  assert.equal(next.events[1].atMs, scene.events[1].atMs);
+  const extended = planTyping(next, selected);
+  assert.ok(extended.shift > 0);
+  assert.deepEqual(extended.scene.keyboard, scene.keyboard);
+  assert.equal(setTyping(extended.scene, next), false);
+  assert.deepEqual(planTyping(next, new Set(["thanks"])).scene.keyboard, {
+    mode: "live",
+    replyIds: ["thanks"],
+    keysPerSecond: 4,
+  });
+  assert.deepEqual(planTyping(scene, selected, {}).scene.keyboard, { mode: "live", replyIds: ["reply"] });
+  assert.deepEqual(planTyping(scene, new Set()).scene.keyboard, { mode: "off" });
+  next.events[1].text = "中";
+  setTyping(next, scene);
+  assert.deepEqual(next.keyboard, { mode: "off" });
+});
+
+test("reject malformed or orphan typing speeds on import", () => {
+  const kb = { mode: "live", replyIds: ["a"] };
+  for (const rate of [true, null, 0, -1, 13, 1.5, "6"]) {
+    assert.throws(() => checkTypingSpeed({ ...kb, keysPerSecond: rate }));
+    assert.throws(() => checkTypingSpeed({ ...kb, replySpeeds: { a: rate } }));
+  }
+  for (const replySpeeds of [null, [], 2, "6", { b: 5 }])
+    assert.throws(() => checkTypingSpeed({ ...kb, replySpeeds }));
+  assert.throws(() => checkTypingSpeed({ mode: "off", keysPerSecond: 5 }));
+  assert.doesNotThrow(() => checkTypingSpeed({ ...kb, keysPerSecond: 1, replySpeeds: { a: 12 } }));
 });
 
 test("an explicit exclusion survives ordinary edits and the final character clears on send", () => {

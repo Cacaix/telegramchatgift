@@ -116,6 +116,16 @@ def _bindings(scene: dict) -> list[tuple[int, dict]]:
 def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
     """Reserve a visible down and release per grapheme before the original send frame."""
     fps = scene["output"]["fps"]
+    keyboard = scene["keyboard"]
+    overrides = keyboard.get("replySpeeds", {})
+    for ref in overrides:
+        if ref not in keyboard["replyIds"]:
+            raise Problem(
+                "DRAFT_MISMATCH",
+                "Можно задать скорость только для выбранных исходящих сообщений.",
+                field=f"/keyboard/replySpeeds/{ref}",
+                event=ref,
+            )
     changes = []
     for idx, row in _bindings(scene):
         text = row["text"]
@@ -129,12 +139,22 @@ def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
             )
         send = first_frame(row["atMs"], fps)
         previous = first_frame(scene["events"][idx - 1]["atMs"], fps) if idx else 0
-        start = max(previous + 1, send - first_frame(180 * len(keys) + 160, fps))
+        rate = overrides.get(row["id"], keyboard.get("keysPerSecond"))
+        # A fixed speed reserves the entire interval, rounded up once per message.
+        # Auto keeps the original adaptive timing of scenes without a speed.
+        if rate:
+            target = minimum = (fps * len(keys) + rate - 1) // rate
+        else:
+            target = first_frame(180 * len(keys) + 160, fps)
+            minimum = 2 * len(keys)
+        start = max(previous + 1, send - target)
         span = send - start
-        if span < 2 * len(keys):
+        if span < minimum:
             raise Problem(
                 "DRAFT_UNDERSAMPLED",
-                "Оставьте до отправки по два кадра на каждый символ.",
+                "Увеличьте паузу перед отправкой или выберите более быстрый набор."
+                if rate
+                else "Оставьте до отправки по два кадра на каждый символ.",
                 field=f"/events/{idx}/atMs",
                 event=row["id"],
             )
@@ -145,7 +165,9 @@ def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
             cursor += len(key.encode("utf-16-le")) // 2
             down = start + i * span // len(keys)
             end = start + (i + 1) * span // len(keys)
-            release = down + min(end - down - 1, (end - down + 1) // 2)
+            hold = (end - down + 1) // 2
+            # At slow speeds leave time between taps instead of simulating a long press.
+            release = down + (min(hold, first_frame(100, fps)) if rate else hold)
             changes.append(
                 {
                     "pressFrame": down,

@@ -205,6 +205,101 @@ class LiveHTTP(unittest.TestCase):
             )
             self.assertEqual(self.wait_ready(), initial)
 
+    def test_custom_typing_speed_matches_composer_frames(self):
+        state = self.wait_ready()
+        if not state.get("liveKeyboard"):
+            self.skipTest("FlorisBoard is not installed")
+        # Expected frames in the decoded video, including the two send/clear events.
+        cases = [
+            (24, 1, 12, 2001, 205, [*range(4, 101, 24), 121, *range(158, 181, 2), 181]),
+            (30, 2, 10, 0, 195, [*range(18, 90, 15), 90, *range(131, 165, 3), 165]),
+            (
+                60,
+                3,
+                11,
+                0,
+                390,
+                [
+                    86,
+                    106,
+                    126,
+                    146,
+                    166,
+                    180,
+                    267,
+                    272,
+                    278,
+                    283,
+                    289,
+                    294,
+                    300,
+                    305,
+                    311,
+                    316,
+                    322,
+                    327,
+                    330,
+                ],
+            ),
+        ]
+        for fps, slow, fast, delay, count, expected in cases:
+            with self.subTest(fps=fps):
+                scene = example("typing-speed")
+                scene["keyboard"].update(keysPerSecond=fast, replySpeeds={"on-my-way": slow})
+                scene["output"]["fps"] = fps
+                scene["output"]["durationMs"] += delay
+                for event in scene["events"][1:]:
+                    event["atMs"] += delay
+                response = self.render(json.dumps(scene).encode())
+                self.assertEqual(response.status, 200)
+                video = response.read()
+                self.assertEqual(self.wait_ready(), state)
+                # Isolate the composer from the send button and the IME popups.
+                frames = self._gray_crop(video, count, 380, 46, 100, 960)
+                changes = {
+                    i
+                    for i in range(1, count)
+                    if sum(ImageChops.difference(frames[i - 1], frames[i]).histogram()[46:]) > 250
+                }
+                # A space only moves the cursor. If it was blinking, the changed area
+                # can be identical to one blink. Check the actual spacebar release.
+                space = self._gray_crop(video, count, 48, 20, 280, 1470)
+                spaces = {expected[i] for i in (3, 9, 11)}
+                for i in spaces:
+                    down = sum(space[i - 1].get_flattened_data())
+                    up = sum(space[i].get_flattened_data())
+                    self.assertGreater(down - up, 20 * 48 * 20, f"No spacebar release at {i}")
+                self.assertEqual(changes | spaces, set(expected))
+
+    def _gray_crop(self, video, count, width, height, x, y):
+        pixels = sp.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-xerror",
+                "-i",
+                "pipe:0",
+                "-vf",
+                f"crop={width}:{height}:{x}:{y}",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ],
+            input=video,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+        stride = width * height
+        self.assertEqual(len(pixels), count * stride)
+        return [
+            Image.frombytes("L", (width, height), pixels[n : n + stride])
+            for n in range(0, len(pixels), stride)
+        ]
+
     def test_emoji_is_visible_on_the_first_release_frame(self):
         state = self.wait_ready()
         if not state.get("liveKeyboard"):

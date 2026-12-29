@@ -1,6 +1,7 @@
 import { $, button, el, field, icon, input, preciseTime } from "./ui.js";
 import {
   adjacentFrame,
+  checkTypingSpeed,
   dotScale,
   peerTypingAt,
   frameAt,
@@ -57,6 +58,9 @@ let telegramSession = false;
 let liveAvailable = false;
 let emojiGroups, devices, frameRates, giftRules;
 let previewDrafts = [];
+// A quick off/on comparison should keep the selected messages and tempos.
+// Any edit creates a different scene, so stale settings cannot leak into a new draft.
+const mutedKeyboards = new WeakMap();
 let draft,
   storeKey,
   gifts = new Map(),
@@ -310,21 +314,44 @@ function drawKeyboard() {
   toggle.setAttribute("aria-checked", String(enabled));
   const slots = typingSlots(draft);
   const selected = new Set(draft.keyboard.replyIds);
+  const rates = new Set(slots.filter(({ e }) => selected.has(e.id)).map(({ rate }) => rate));
+  const [rate] = rates;
+  const speed = rates.size > 1 ? "разный темп" : rate ? rate + " наж./с" : "авто";
   $("#keyboardHint").textContent = !enabled
     ? "Показывать нажатия в MP4"
     : !liveAvailable
       ? "FlorisBoard недоступна на этом рендерере"
-      : "Набор в MP4 · " + selected.size + " из " + slots.length + " исходящих";
+      : selected.size + " из " + slots.length + " · " + speed;
   $(".live-composer").hidden = !enabled;
   previewDrafts = typingSteps(draft);
 }
-function chooseTyping() {
-  typingEditor(draft, modal, (scene) => commit(scene, { preserveKeyboard: true }));
+function chooseTyping(scene = draft) {
+  let back;
+  if (sheet.open) {
+    // When an edit needs more time, Back must restore the unsaved form, including its inputs.
+    const title = $("#modalTitle").textContent,
+      previous = goBack,
+      nodes = [...content.childNodes],
+      scroll = sheet.scrollTop;
+    back = () => {
+      modal(title, previous);
+      content.replaceChildren(...nodes);
+      sheet.scrollTop = scroll;
+    };
+  }
+  typingEditor(scene, modal, (next) => commit(next, { preserveKeyboard: true }), {
+    back,
+    initial: mutedKeyboards.get(scene),
+  });
 }
 function toggleKeyboard() {
   const next = clone(draft);
-  if (next.keyboard.mode === "live") next.keyboard = { mode: "off" };
-  else {
+  if (next.keyboard.mode === "live") {
+    mutedKeyboards.set(next, draft.keyboard);
+    next.keyboard = { mode: "off" };
+  } else if (mutedKeyboards.has(draft)) {
+    next.keyboard = mutedKeyboards.get(draft);
+  } else {
     setTyping(next);
     const slots = typingSlots(next);
     if (!slots.length) return toast("Добавьте исходящее сообщение.");
@@ -433,6 +460,7 @@ function validate(s) {
     s.events.some((e) => e.kind === "gift" && frameAt(e.atMs + 250, fps) + 5 > frameAt(durationMs, fps))
   )
     throw new Error("Увеличьте длительность ролика, чтобы последнее событие попало в кадр.");
+  checkTypingSpeed(s.keyboard);
   if (s.keyboard.mode === "live") {
     const ids = s.keyboard.replyIds;
     if (!Array.isArray(ids) || !ids.length) throw new Error("Выберите исходящие реплики для набора.");
@@ -454,7 +482,11 @@ function save() {
 }
 function commit(next, { preserveKeyboard = false } = {}) {
   if (!preserveKeyboard && next.keyboard.mode === "live" && draft.keyboard.mode === "live") {
-    setTyping(next, draft);
+    next = { ...next };
+    if (setTyping(next, draft)) {
+      validate({ ...next, keyboard: { mode: "off" } });
+      return chooseTyping(next);
+    }
     if (next.keyboard.mode === "off") toast("Клавиатура выключена. Нет подходящих исходящих реплик.");
   }
   validate(next);
@@ -1457,7 +1489,7 @@ function zoom() {
 $("#undo").onclick = () => historyStep(undo, redo);
 $("#keyboardToggle").prepend(icon("keyboard", 24));
 $("#keyboardToggle").onclick = toggleKeyboard;
-$("#typingOptions").onclick = chooseTyping;
+$("#typingOptions").onclick = () => chooseTyping();
 $(".live-composer").prepend(icon("keyboard", 21));
 $(".live-composer").append(icon("plane", 18));
 $("#redo").onclick = () => historyStep(redo, undo);
