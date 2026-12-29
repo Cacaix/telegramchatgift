@@ -1,4 +1,6 @@
-import { $, button, el, icon, saveLink, stamp } from "./ui.js";
+import { $, button, el, field, icon, input, preciseTime, saveLink, stamp } from "./ui.js";
+import { frameAt, setTyping, typingSlots, typingSteps } from "./timeline.js";
+import { dialogueEditor, typingEditor } from "./scene-tools.js";
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
@@ -248,44 +250,10 @@ function profileEditor(person, name, me, submit) {
     el("div", "person-fields", field(role, name), status),
   );
 }
-// Match the frame allocation in studio.staging.domain. Never move a send time
-// or rewrite the message to make it fit the keyboard.
-function typingSlots(s) {
-  const fps = s.output.fps;
-  const frame = (ms) => Math.ceil((ms * fps) / 1000);
-  const slots = [];
-  s.events.forEach((e, i) => {
-    if (e.kind !== "message" || e.senderId !== s.selfId) return;
-    const send = frame(e.atMs);
-    const start = Math.max(frame(s.events[i - 1]?.atMs || 0) + 1, send - frame(180 * e.text.length + 160));
-    const span = send - start;
-    const reason = /[^а-яА-ЯёЁa-zA-Z0-9 .,?!:;-]|  /.test(e.text)
-      ? errorText.KEY_UNAVAILABLE
-      : span < 2 * e.text.length
-        ? errorText.DRAFT_UNDERSAMPLED
-        : "";
-    slots.push({ e, start, span, reason });
-  });
-  return slots;
-}
-function setTyping(s, previous) {
-  // Keep the author's exclusions when a scene imported with a subset is edited.
-  const excluded = new Set(
-    previous
-      ? typingSlots(previous)
-          .filter(({ e, reason }) => !reason && !previous.keyboard.replyIds.includes(e.id))
-          .map(({ e }) => e.id)
-      : [],
-  );
-  const ids = typingSlots(s)
-    .filter(({ e, reason }) => !reason && !excluded.has(e.id))
-    .map((slot) => slot.e.id);
-  s.keyboard = ids.length ? { mode: "live", replyIds: ids } : { mode: "off" };
-}
 function drawKeyboard() {
   const enabled = draft.keyboard.mode === "live";
   const toggle = $("#keyboardToggle");
-  toggle.hidden = !liveAvailable && !enabled;
+  $("#keyboardBar").hidden = !liveAvailable && !enabled;
   toggle.setAttribute("aria-checked", String(enabled));
   const slots = typingSlots(draft);
   const selected = new Set(draft.keyboard.replyIds);
@@ -295,20 +263,16 @@ function drawKeyboard() {
       ? "FlorisBoard недоступна на этом рендерере"
       : "Набор в MP4 · " + selected.size + " из " + slots.length + " исходящих";
   $(".live-composer").hidden = !enabled;
-  previewDrafts = [];
-  for (const { e, start, span } of slots) {
-    if (!selected.has(e.id)) continue;
-    for (let i = 0; i < e.text.length; i++) {
-      const down = start + Math.floor((i * span) / e.text.length);
-      const end = start + Math.floor(((i + 1) * span) / e.text.length);
-      const release = down + Math.ceil((end - down) / 2);
-      previewDrafts.push({
-        at: Math.floor((release * 1000) / draft.output.fps),
-        text: e.text.slice(0, i + 1),
-      });
-    }
-    previewDrafts.push({ at: e.atMs, text: "" });
-  }
+  previewDrafts = typingSteps(draft);
+}
+function chooseTyping() {
+  typingEditor(draft, modal, (scene) => commit(scene, { preserveKeyboard: true }));
+}
+function pasteDialogue() {
+  dialogueEditor(draft, liveAvailable, modal, (scene) => {
+    commit(scene, { preserveKeyboard: true });
+    $("#events").scrollTop = $("#events").scrollHeight;
+  });
 }
 function toggleKeyboard() {
   const next = clone(draft);
@@ -316,9 +280,10 @@ function toggleKeyboard() {
   else {
     setTyping(next);
     const slots = typingSlots(next);
-    if (next.keyboard.mode === "off") return toast(slots[0]?.reason || "Добавьте исходящее сообщение.");
+    if (!slots.length) return toast("Добавьте исходящее сообщение.");
+    if (next.keyboard.mode === "off") return chooseTyping();
     if (slots.length !== next.keyboard.replyIds.length)
-      toast("Реплики без значка клавиатуры появятся сразу.");
+      toast("Часть реплик появится сразу. Выбрать набор можно в настройках клавиатуры.");
   }
   commit(next);
 }
@@ -339,10 +304,12 @@ function validate(s) {
   const validId = (id) => typeof id === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(id);
   const names = new Set(s.participants.map((p) => p.id));
   if (
+    !validId(s.id) ||
     !names.has(s.selfId) ||
     names.size !== 2 ||
     s.participants.some(
-      (p) => !validId(p.id) || typeof p.name !== "string" || !p.name.trim() || p.name.length > 128,
+      (p) =>
+        !validId(p.id) || typeof p.name !== "string" || !p.name.trim() || Array.from(p.name).length > 128,
     )
   )
     throw new Error("Проверьте имена и идентификаторы участников.");
@@ -391,7 +358,9 @@ function validate(s) {
     const text = row.kind === "gift" ? row.caption : row.text;
     if (
       (row.kind === "message" || text !== undefined) &&
-      (typeof text !== "string" || !text.trim() || text.length > (row.kind === "gift" ? 128 : 4096))
+      (typeof text !== "string" ||
+        !text.trim() ||
+        Array.from(text).length > (row.kind === "gift" ? 128 : 4096))
     )
       throw new Error("Проверьте текст сообщения или подпись подарка.");
     time = row.chatTime;
@@ -399,7 +368,11 @@ function validate(s) {
   }
   if (!Number.isInteger(s.output.durationMs) || s.output.durationMs > 120000)
     throw new Error("Максимальная длина ролика — 120 секунд.");
-  if (s.output.durationMs < min + (s.events.at(-1).kind === "gift" ? 220 : 0))
+  const { durationMs, fps } = s.output;
+  if (
+    durationMs < min ||
+    s.events.some((e) => e.kind === "gift" && frameAt(e.atMs + 250, fps) + 5 > frameAt(durationMs, fps))
+  )
     throw new Error("Увеличьте длительность ролика, чтобы последнее событие попало в кадр.");
   if (s.keyboard.mode === "live") {
     const ids = s.keyboard.replyIds;
@@ -408,7 +381,7 @@ function validate(s) {
     if (chosen.length !== ids.length || chosen.some((slot, i) => slot.e.id !== ids[i]))
       throw new Error("Проверьте порядок исходящих сообщений для набора.");
     const skipped = chosen.find((slot) => slot.reason);
-    if (skipped) throw new Error(skipped.reason);
+    if (skipped) throw new Error(errorText[skipped.reason]);
   }
 }
 function save() {
@@ -419,8 +392,8 @@ function save() {
     $("#saved").textContent = "Без автосохранения";
   }
 }
-function commit(next, imported = false) {
-  if (!imported && next.keyboard.mode === "live" && draft.keyboard.mode === "live") {
+function commit(next, { preserveKeyboard = false } = {}) {
+  if (!preserveKeyboard && next.keyboard.mode === "live" && draft.keyboard.mode === "live") {
     setTyping(next, draft);
     if (next.keyboard.mode === "off") toast("Клавиатура выключена. Нет подходящих исходящих реплик.");
   }
@@ -798,16 +771,6 @@ function showError(err) {
   msg.textContent = err.message;
   msg.scrollIntoView({ block: "nearest" });
 }
-function input(type, value, attrs = {}) {
-  const node = el(type === "textarea" ? "textarea" : "input");
-  if (type !== "textarea") node.type = type;
-  Object.assign(node, attrs);
-  node.value = value;
-  return node;
-}
-function field(name, node) {
-  return el("label", "field", name, node);
-}
 function submitForm(label, fn, extras = []) {
   const form = el("form", "form");
   const submit = el("button", "primary", label);
@@ -951,7 +914,10 @@ function editEvent(index, ref, existing) {
       else next.events[index] = row;
       next.events.sort((a, b) => a.atMs - b.atMs);
       if (adding || row.atMs !== draft.events[index].atMs) {
-        next.output.durationMs = Math.max(next.output.durationMs, row.atMs + (gift ? 3200 : 1800));
+        next.output.durationMs = Math.min(
+          120000,
+          Math.max(next.output.durationMs, row.atMs + (gift ? 3200 : 1800)),
+        );
       }
       commit(next);
       if (adding) $("#events").scrollTop = $("#events").scrollHeight;
@@ -1125,6 +1091,7 @@ function picker(select = (ref) => editEvent(-1, ref), cancel) {
 function more() {
   modal("Действия со сценой");
   content.append(
+    button("Вставить диалог", "list-action", pasteDialogue, "dialogue"),
     button("Недавние видео", "list-action", videos.history, "video"),
     button("Загрузить JSON", "list-action", () => $("#import").click(), "upload"),
     button(
@@ -1210,6 +1177,8 @@ function zoom() {
 $("#undo").onclick = () => historyStep(undo, redo);
 $("#keyboardToggle").prepend(icon("keyboard", 24));
 $("#keyboardToggle").onclick = toggleKeyboard;
+$("#typingOptions").onclick = chooseTyping;
+$("#pasteDialogue").onclick = pasteDialogue;
 $(".live-composer").prepend(icon("keyboard", 21));
 $(".live-composer").append(icon("plane", 18));
 $("#redo").onclick = () => historyStep(redo, undo);
@@ -1244,7 +1213,7 @@ $("#import").onchange = async (e) => {
   try {
     if (file.size > 1048576) throw new Error("Выберите JSON размером до 1 МБ.");
     const doc = JSON.parse(await file.text());
-    commit(doc, true);
+    commit(doc, { preserveKeyboard: true });
   } catch (err) {
     showError(
       err instanceof SyntaxError || err instanceof TypeError

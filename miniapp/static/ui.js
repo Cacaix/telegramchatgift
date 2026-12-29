@@ -1,5 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const glyphs = {
+  dialogue:
+    "M5 4h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M22 9v8a2 2 0 0 1-2 2v3l-5-3h-5",
   keyboard:
     "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8",
   camera: "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
@@ -82,4 +84,23 @@ function saveLink(url, name) {
   a.remove();
 }
 
-export { $, button, el, icon, pad, saveLink, stamp };
+function input(type, value, attrs = {}) {
+  const node = el(type === "textarea" ? "textarea" : "input");
+  if (type !== "textarea") node.type = type;
+  Object.assign(node, attrs);
+  node.value = value;
+  return node;
+}
+function field(name, node) {
+  return el("label", "field", name, node);
+}
+
+export function preciseTime(ms) {
+  const part = pad(Math.floor(ms / 1000) % 60);
+  const fraction = String(Math.floor(ms) % 1000)
+    .padStart(3, "0")
+    .replace(/0+$/, "");
+  return pad(Math.floor(ms / 60000)) + ":" + part + (fraction ? "," + fraction : "");
+}
+
+export { $, button, el, field, icon, input, saveLink, stamp };

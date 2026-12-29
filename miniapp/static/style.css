@@ -162,6 +162,7 @@ main {
   font-size: 21px;
   font-weight: 740;
   letter-spacing: -0.75px;
+  white-space: nowrap;
   gap: 11px;
 }
 .saved {
@@ -295,16 +296,25 @@ h2 {
 #hideVideo {
   color: inherit;
 }
-#keyboardToggle {
+#keyboardBar {
   display: flex;
-  width: 100%;
-  padding: 11px 15px;
+  align-items: center;
+  padding-right: 7px;
   margin-bottom: 13px;
-  gap: 12px;
   border: 1px solid var(--line);
   background: var(--panel);
   border-radius: 15px;
+}
+#keyboardToggle {
+  min-width: 0;
+  flex: 1;
+  padding: 11px 12px 11px 15px;
+  gap: 12px;
   text-align: left;
+}
+#typingOptions {
+  height: 44px;
+  width: 40px;
 }
 #keyboardToggle > svg {
   color: var(--dim);
@@ -636,9 +646,13 @@ h2 {
   flex: 1;
   font-size: 14px;
 }
-.row-actions button + button {
+.row-actions #addGift {
   background: #332c48;
   color: #c5a5ff;
+}
+.row-actions #pasteDialogue {
+  background: #293341;
+  color: #bdcfe5;
 }
 #shelf {
   margin-top: 22px;
@@ -1051,7 +1065,7 @@ body:has(dialog[open]) {
   font-size: 13px;
   color: #b4bfce;
 }
-input:not([type="range"]),
+input:not([type="range"], [type="checkbox"]),
 select,
 textarea {
   width: 100%;
@@ -1063,6 +1077,78 @@ textarea {
   border-radius: 11px;
   font-size: 16px;
   min-height: 44px;
+}
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+  min-height: 40px;
+}
+.check-line input {
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+.check-line .stack {
+  min-width: 0;
+  gap: 3px;
+}
+.check-line .hint {
+  font-size: 12px;
+}
+.check-line:has(:disabled) {
+  cursor: default;
+  color: var(--dim);
+}
+.typing-list,
+.dialogue-sample {
+  overflow: auto;
+  max-height: 35dvh;
+  border: 1px solid #343e4c;
+  background: #151b24;
+  border-radius: 14px;
+  scrollbar-width: thin;
+}
+.typing-list .check-line {
+  padding: 12px;
+}
+.typing-list .check-line + .check-line,
+.sample-row + .sample-row {
+  border-top: 1px solid var(--line);
+}
+.dialogue-sample {
+  max-height: 155px;
+}
+.dialogue-sample:empty,
+#content > .hint:empty {
+  display: none;
+}
+.sample-row {
+  display: grid;
+  grid-template-columns: 67px minmax(0, 0.6fr) minmax(0, 1.4fr);
+  gap: 9px;
+  align-items: center;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.sample-row small {
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.sample-row b {
+  color: var(--pink);
+}
+.sample-row.me b {
+  color: var(--blue);
+}
+.typing-list + p,
+.dialogue-sample + p {
+  line-height: 1.45;
 }
 textarea {
   resize: vertical;
@@ -1475,7 +1561,14 @@ textarea {
   }
   .row-actions button {
     height: 41px;
-    font-size: 14px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .row-actions button svg {
+    width: 17px;
+  }
+  .row-actions #addMessage {
+    flex-grow: 1.25;
   }
   #shelf {
     margin-top: 13px;
@@ -1532,6 +1625,20 @@ textarea {
   }
 }
 @media (max-width: 390px) {
+  .row-actions button svg {
+    display: none;
+  }
+  .row-actions {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+  #keyboardToggle {
+    padding-inline: 10px;
+    gap: 8px;
+  }
+  #keyboardHint {
+    font-size: 11px;
+  }
   .bar,
   main {
     padding-inline: 12px;
@@ -1552,7 +1659,7 @@ textarea {
     border-radius: 10px;
   }
 }
-@media (max-width: 350px) {
+@media (max-width: 375px) {
   .brand {
     font-size: 15px;
     gap: 5px;
@@ -1568,6 +1675,8 @@ textarea {
     font-size: 12px;
     padding-inline: 9px;
   }
+}
+@media (max-width: 350px) {
   .event .art {
     display: none;
   }

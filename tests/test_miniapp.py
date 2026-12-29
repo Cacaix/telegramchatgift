@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import re
 import tempfile
 import threading
 import time
@@ -115,18 +116,41 @@ class MiniAppTests(unittest.TestCase):
         self.addCleanup(response.close)
         return response
 
+    def test_editor_module_graph_is_public_and_revalidated_on_deploy(self):
+        html = self.request("/", auth=False).read()
+        self.assertIn(b'<script type="module" src="./app.js">', html)
+        pending = {"/app.js"}
+        visited = set()
+        while pending:
+            path = pending.pop()
+            visited.add(path)
+            response = self.request(path, auth=False)
+            self.assertEqual(response.status, 200, path)
+            self.assertEqual(response.headers.get_content_type(), "text/javascript", path)
+            self.assertEqual(response.getheader("Cache-Control"), "no-cache", path)
+            imports = re.findall(r'from\s+["\']\.(\/[\w-]+\.js)["\']', response.read().decode())
+            pending.update(set(imports) - visited)
+        self.assertTrue({"/videos.js", "/timeline.js", "/scene-tools.js"} <= visited)
+        self.assertEqual(self.request("/server.py", auth=False).status, 401)
+
     def test_live_keyboard_probe_needs_auth_and_an_available_renderer(self):
         path = "/app/features"
         self.assertEqual(self.request(path, auth=False).status, 401)
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "ready"})
+        self.assertEqual(
+            json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "ready"}
+        )
         self.api.features = b'{"ready":true,"liveKeyboard":true,"busy":true}'
         self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": True, "renderer": "busy"})
         self.api.status = 503
         self.api.features = b'{"ready":false}'
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "warming"})
+        self.assertEqual(
+            json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "warming"}
+        )
         self.api.status = 200
         self.api.features = b"unavailable"
-        self.assertEqual(json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "offline"})
+        self.assertEqual(
+            json.loads(self.request(path).read()), {"liveKeyboard": False, "renderer": "offline"}
+        )
 
     def test_live_import_requires_a_signed_launch_and_only_accepts_a_reference(self):
         from unittest.mock import Mock

@@ -27,6 +27,8 @@ FILES = {
     "/api.js": ("api.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
+    "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
+    "/scene-tools.js": ("scene-tools.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/player.js": ("player.js", "text/javascript; charset=utf-8"),
     "/wallpaper.svg": ("wallpaper.svg", "image/svg+xml"),

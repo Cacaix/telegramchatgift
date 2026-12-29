@@ -65,22 +65,38 @@
           <button id="hideVideo" class="ico" data-icon="close" aria-label="Скрыть уведомление"></button>
         </div>
         <div id="people"></div>
-        <button
-          id="keyboardToggle"
-          role="switch"
-          aria-checked="false"
-          aria-label="Клавиатура в видео"
-          aria-describedby="keyboardHint"
-          hidden
-        >
-          <span class="keyboard-label">Клавиатура<small id="keyboardHint"></small></span>
-          <span class="switch" aria-hidden="true"></span>
-        </button>
+        <div id="keyboardBar" hidden>
+          <button
+            id="keyboardToggle"
+            role="switch"
+            aria-checked="false"
+            aria-label="Клавиатура в видео"
+            aria-describedby="keyboardHint"
+          >
+            <span class="keyboard-label">Клавиатура<small id="keyboardHint"></small></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <button
+            id="typingOptions"
+            class="ico"
+            data-icon="settings"
+            title="Настройки клавиатуры"
+            aria-label="Настройки клавиатуры"
+          ></button>
+        </div>
         <div class="panel">
           <div id="events"></div>
           <div class="row-actions">
             <button data-icon="plus" id="addMessage">Сообщение</button>
             <button data-icon="gift" id="addGift">Подарок</button>
+            <button
+              data-icon="dialogue"
+              id="pasteDialogue"
+              title="Вставить диалог"
+              aria-label="Вставить диалог"
+            >
+              Диалог
+            </button>
           </div>
         </div>
         <div id="shelf">
