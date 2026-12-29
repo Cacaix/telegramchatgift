@@ -78,13 +78,18 @@ def decode_scene(raw: bytes) -> dict:
                         if inner.validator == "required":
                             path.append(next(k for k in inner.validator_value if k not in inner.instance))
             elif path and path[0] == "events":
-                field = "text" if error.instance.get("kind") == "message" else "asset"
-                if field == "text" and "caption" in error.instance:
-                    path.append("caption")
+                row = error.instance
+                if row.get("kind") == "message":
+                    extra = ("asset", "caption", "giftAction", "priceStars", "priceTon", "channel")
+                    path.append(next((k for k in extra if k in row), "text"))
+                elif "asset" not in row:
+                    path.append("asset")
+                elif "text" in row:
+                    path.append("text")
+                elif ("channel" in row) != (row.get("giftAction") == "channel"):
+                    path.append("channel")
                 else:
-                    path.append(
-                        field if field not in error.instance else ("asset" if field == "text" else "text")
-                    )
+                    path.append("priceTon" if "priceTon" in row else "priceStars")
         reason = {
             "required": "Пропущено обязательное поле.",
             "additionalProperties": "Неизвестное поле.",

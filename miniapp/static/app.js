@@ -14,6 +14,14 @@ import {
 } from "./timeline.js";
 import { typingEditor } from "./scene-tools.js";
 import { emojiField } from "./emoji-picker.js";
+import {
+  checkGiftFields,
+  giftControls,
+  giftDisplay,
+  noticeNodes,
+  ruleFor,
+  switchGift,
+} from "./gift-events.js";
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
@@ -45,7 +53,7 @@ const sheet = $("#sheet"),
   main = $("main");
 let telegramGifts = false;
 let liveAvailable = false;
-let emojiGroups, devices, frameRates;
+let emojiGroups, devices, frameRates, giftRules;
 let previewDrafts = [];
 let draft,
   storeKey,
@@ -403,6 +411,7 @@ function validate(s) {
       throw new Error("Время в чате должно идти по порядку.");
     if (row.kind === "gift" && !gifts.has(row.asset) && !/^tg-[0-9a-f]{40}@1$/.test(row.asset))
       throw new Error(errorText.ASSET_MISSING);
+    checkGiftFields(giftRules, row, gifts.get(row.asset)?.kind);
     const text = row.kind === "gift" ? row.caption : row.text;
     if (
       (row.kind === "message" || text !== undefined) &&
@@ -536,8 +545,12 @@ function draw() {
       drag(handle, line, i);
       const b = button("", "event", () => editEvent(i));
       if (e.kind === "gift") b.append(artwork(e.asset));
-      const label =
-        e.kind === "gift" ? giftName(gifts.get(e.asset)) + (e.caption ? " · " + e.caption : "") : e.text;
+      let label = e.text;
+      if (e.kind === "gift") {
+        const g = gifts.get(e.asset);
+        const action = g && ruleFor(giftRules, e, g.kind);
+        label = [action?.label, giftName(g), e.caption].filter(Boolean).join(" · ");
+      }
       b.append(
         el(
           "span",
@@ -626,6 +639,14 @@ async function patternImage(ref) {
     item.destroy();
   }
 }
+function describeGift(row) {
+  const gift = gifts.get(row.asset);
+  return giftDisplay(ruleFor(giftRules, row, gift.kind), row, row.senderId === draft.selfId, {
+    sender: actor(row.senderId).name,
+    peer: people()[0].name,
+    gift: giftName(gift),
+  });
+}
 function chatItem(e, i) {
   const mine = e.senderId === draft.selfId;
   if (e.kind === "message") {
@@ -642,12 +663,12 @@ function chatItem(e, i) {
     b.append(el("span", "service", "Загрузите подарок заново"));
     return b;
   }
-  const sender = actor(e.senderId).name;
+  const display = describeGift(e);
   const card = el(
     "div",
     "gift-card",
     artwork(e.asset, "timeline", e.atMs),
-    el("strong", "truncate", "Подарок от " + sender),
+    el("strong", "truncate", display.title),
   );
   if (g.kind === "collectible") {
     card.classList.add("collectible");
@@ -668,13 +689,15 @@ function chatItem(e, i) {
         }
       });
     }
-    card.append(el("span", "gift-ribbon", "подарок"), el("span", "gift-edition", giftName(g)));
+    const ribbon = el("span", "gift-ribbon", display.ribbon);
+    ribbon.classList.toggle("red", display.ribbon !== "подарок");
+    card.append(ribbon, el("span", "gift-edition", giftName(g)));
     if (!e.caption) {
       const details = el("dl", "gift-details");
       for (const [label, value] of [
         ["Модель", g.model],
-        ["Узор", g.pattern],
         ["Фон", g.backdrop],
+        ["Значок", g.pattern],
       ]) {
         details.append(el("dt", "", label), el("dd", "", value));
       }
@@ -682,10 +705,12 @@ function chatItem(e, i) {
     }
   }
   if (e.caption) card.append(el("span", "", e.caption));
-  if (!e.caption && g.kind === "regular") card.append(el("span", "", giftName(g)));
+  if (!e.caption && g.kind === "regular") {
+    const recipient = mine && !ruleFor(giftRules, e, g.kind).title;
+    card.append(el("span", "", recipient ? "Получатель · " + people()[0].name : g.title));
+  }
   card.append(el("span", "view-gift", "Посмотреть"));
-  const notice = sender + (mine ? " передал(а) подарок" : " передал(а) Вам подарок");
-  b.append(el("span", "service", notice), card);
+  b.append(el("span", "service", ...noticeNodes(display.parts)), card);
   return b;
 }
 // The preview follows the media clock. Seeking, pausing and replaying never
@@ -701,7 +726,8 @@ function drawConfetti(ms, count) {
       const row = draft.events[i];
       const age = (ms - row.atMs) / 1000;
       if (age >= 3.2) break;
-      if (row.kind !== "gift") continue;
+      if (row.kind !== "gift" || ruleFor(giftRules, row, gifts.get(row.asset)?.kind)?.celebrate === false)
+        continue;
       if (!ctx) {
         ctx = confetti.getContext("2d");
         if (!ctx) break;
@@ -746,11 +772,14 @@ reduceMotion.addEventListener("change", () => {
 
 const compact = matchMedia("(max-width: 760px)");
 let currentLine;
-// Keep the newest visible bubble above the controls after rotation or a Telegram viewport resize.
-new ResizeObserver(([entry]) => {
-  const panel = entry.target;
-  if (panel.clientHeight) panel.scrollTop = panel.scrollHeight;
-}).observe($("#messages"));
+// Keep the notice in view even if a long caption makes the card taller than the panel.
+function revealLatest(panel) {
+  if (!panel.clientHeight) return;
+  const last = panel.lastElementChild;
+  const bottom = panel.scrollHeight - panel.clientHeight;
+  panel.scrollTop = last?.classList.contains("gift-chat") ? Math.min(bottom, last.offsetTop - 8) : bottom;
+}
+new ResizeObserver(([entry]) => revealLatest(entry.target)).observe($("#messages"));
 
 function jumpToEvent(index) {
   const row = draft.events[index];
@@ -761,7 +790,7 @@ function jumpToEvent(index) {
     $("#play").focus({ preventScroll: true });
   }
   seek(row.atMs);
-  $("#messages").scrollTop = $("#messages").scrollHeight;
+  revealLatest($("#messages"));
 }
 function followEvent(count, reset) {
   const events = $("#events");
@@ -820,7 +849,7 @@ function seek(ms, reset = false) {
     messages.append(chatItem(draft.events[i], i));
     changed = true;
   }
-  if (changed) messages.scrollTop = messages.scrollHeight;
+  if (changed) revealLatest(messages);
   for (const gift of chatGifts.values()) syncGift(gift);
   drawConfetti(ms, count);
   $("#seek").value = ms;
@@ -1086,11 +1115,13 @@ function editEvent(index, ref, existing) {
   }
   text.oninput = checkText;
   checkText();
+  let giftEditor;
   const choices = el("div", "choice");
   for (const p of people()) {
     const b = button("", p.id === draft.selfId ? "me" : "", () => {
       row.senderId = p.id;
       checkText();
+      giftEditor?.refresh();
       for (const child of choices.children) child.setAttribute("aria-pressed", child === b);
     });
     b.setAttribute("aria-pressed", row.senderId === p.id);
@@ -1101,6 +1132,7 @@ function editEvent(index, ref, existing) {
     row.atMs = Math.round(Number(at.value) * 1000);
     row.chatTime = time.value;
     if (gift) {
+      giftEditor?.read();
       if (text.value.trim()) row.caption = text.value.trim();
       else delete row.caption;
     } else row.text = text.value.trim();
@@ -1144,19 +1176,21 @@ function editEvent(index, ref, existing) {
         );
       }
       commit(next);
+      if (gift) seek(row.atMs);
       if (adding) $("#events").scrollTop = $("#events").scrollHeight;
     },
     extras,
   );
-  form.append(el("div", "field", "Отправитель", choices));
+  form.append(el("div", "field", gift ? "Кто совершает действие" : "Отправитель", choices));
   if (gift) {
     const g = gifts.get(row.asset);
     const change = button("", "selected-gift", () => {
       read();
       picker(
         (asset) => {
-          row.asset = asset;
+          const retained = switchGift(giftRules, row, asset, gifts.get(asset).kind);
           editEvent(index, null, row);
+          if (!retained) toast("Для нового типа подарка выбрано «Авто».");
         },
         () => editEvent(index, null, row),
       );
@@ -1166,7 +1200,12 @@ function editEvent(index, ref, existing) {
       el("span", "stack", giftName(g), el("small", "", giftInfo(g))),
       icon("right", 18),
     );
+    form.classList.add("gift-form");
     form.append(change);
+    if (g) {
+      giftEditor = giftControls(giftRules, row, g, describeGift);
+      form.append(giftEditor.box);
+    }
   }
   form.append(
     emojiField(gift ? "Подпись к подарку · необязательно" : "Сообщение", text, emojiGroups, maxChars),
@@ -1414,7 +1453,7 @@ function zoom() {
     $(id).replaceChildren(icon(active ? "shrink" : "expand"));
     $(id).setAttribute("aria-label", active ? "Свернуть предпросмотр" : "Развернуть предпросмотр");
   }
-  $("#messages").scrollTop = $("#messages").scrollHeight;
+  revealLatest($("#messages"));
   backState();
 }
 $("#undo").onclick = () => historyStep(undo, redo);
@@ -1496,10 +1535,12 @@ async function start() {
     if (tg.isVersionAtLeast("6.9")) tg.setHeaderColor("#101319");
   }
   try {
-    const [data, emoji] = await Promise.all([
+    const [data, emoji, actions] = await Promise.all([
       request("./app/catalog").then((response) => response.json()),
       request("./emoji.json").then((response) => response.json()),
+      request("./gift-actions.json", { cache: "no-cache" }).then((response) => response.json()),
     ]);
+    giftRules = actions;
     devices = new Map(data.devices.map((d) => [d.id, d]));
     frameRates = data.fps;
     loadEmoji(emoji);

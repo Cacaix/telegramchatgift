@@ -132,7 +132,15 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(response.getheader("Cache-Control"), "no-cache", path)
             imports = re.findall(r'from\s+["\']\.(\/[\w-]+\.js)["\']', response.read().decode())
             pending.update(set(imports) - visited)
-        self.assertTrue({"/videos.js", "/timeline.js", "/scene-tools.js", "/emoji-picker.js"} <= visited)
+        self.assertTrue(
+            {"/videos.js", "/timeline.js", "/scene-tools.js", "/emoji-picker.js", "/gift-events.js"}
+            <= visited
+        )
+        actions = self.request("/gift-actions.json", auth=False)
+        self.assertEqual(actions.status, 200)
+        self.assertEqual(actions.getheader("Cache-Control"), "no-cache")
+        self.assertEqual(actions.headers.get_content_type(), "application/json")
+        self.assertEqual(json.loads(actions.read())["transfer"]["kind"], "collectible")
         emoji = self.request("/emoji.json", auth=False)
         self.assertEqual(emoji.status, 200)
         self.assertEqual(emoji.getheader("Cache-Control"), "no-cache")

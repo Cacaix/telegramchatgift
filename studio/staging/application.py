@@ -27,8 +27,14 @@ def emoji_keys() -> frozenset[str]:
     return frozenset(keys | {key.replace("\ufe0f", "") for key in keys})
 
 
+@cache
+def gift_actions() -> dict:
+    """The same service templates are served to the editor as gift-actions.json."""
+    return json.loads(files("studio").joinpath("resources/gift-actions.json").read_bytes())
+
+
 def prepare(document: dict, catalog: Catalog) -> Prepared:
     scene = freeze_scenario(document)
     bundle = catalog.resolve(references(document), document["purpose"])
     emoji = emoji_keys() if document["keyboard"]["mode"] == "live" else frozenset()
-    return Prepared(scene, compile_plan(scene, bundle, emoji))
+    return Prepared(scene, compile_plan(scene, bundle, emoji, gift_actions()))

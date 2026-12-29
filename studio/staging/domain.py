@@ -243,7 +243,51 @@ def references(scene: dict) -> dict[str, str]:
     return refs
 
 
-def compile_plan(revision: Snapshot, bundle: Snapshot, emoji: frozenset[str] = frozenset()) -> Snapshot:
+def _gift_price(event: dict) -> str:
+    # Preserve the fractional part of a TON amount without a floating-point conversion.
+    if "priceTon" in event:
+        whole, _, fraction = event["priceTon"].partition(".")
+        decimal = fraction.rstrip("0")
+        amount = f"{int(whole):,}".replace(",", " ") + ("," + decimal if decimal else "")
+        return amount + " TON"
+    if "priceStars" not in event:
+        return ""
+    n = event["priceStars"]
+    word = "звёзд"
+    if n % 100 not in range(11, 15):
+        if n % 10 == 1:
+            word = "звезду"
+        elif n % 10 in (2, 3, 4):
+            word = "звезды"
+    return f"{n:,} {word}".replace(",", " ")
+
+
+def _gift_display(event: dict, kind: str, outgoing: bool, actions: dict) -> dict:
+    action = event.get("giftAction", "auto")
+    if action == "auto":
+        action = "transfer" if kind == "collectible" else "send"
+    rule = actions[action]
+    if rule.get("kind", kind) != kind:
+        raise Problem(
+            "ASSET_INCOMPATIBLE",
+            "Выберите событие, доступное для этого типа подарка.",
+            field=f"/events/{event['localRowId'] - 1}/giftAction",
+            event=event["id"],
+        )
+    # The adapter resolves {gift} from the verified public listing, even for
+    # older sealed asset revisions that did not store an edition in metadata.
+    return {
+        "notice": rule["out" if outgoing else "in"],
+        "price": _gift_price(event),
+        "title": rule.get("outTitle" if outgoing else "inTitle", rule.get("title", "")),
+        "ribbon": rule.get("outRibbon" if outgoing else "inRibbon", rule.get("ribbon", "подарок")),
+        "celebrate": rule.get("celebrate", True),
+    }
+
+
+def compile_plan(
+    revision: Snapshot, bundle: Snapshot, emoji: frozenset[str], gift_actions: dict
+) -> Snapshot:
     scene = revision.read()
     assets = bundle.read()["assets"]
     by_ref = {a["ref"]: a for a in assets}
@@ -257,6 +301,11 @@ def compile_plan(revision: Snapshot, bundle: Snapshot, emoji: frozenset[str] = f
         {**e, "localRowId": i + 1, "firstFrame": first_frame(e["atMs"], fps)}
         for i, e in enumerate(scene["events"])
     ]
+    for row in events:
+        if row["kind"] == "gift":
+            row["giftDisplay"] = _gift_display(
+                row, by_ref[row["asset"]]["kind"], row["senderId"] == scene["selfId"], gift_actions
+            )
     # A typing interval cannot cover an earlier insertion or a gift. Only the
     # participant on the other side of the current perspective can be typing.
     lead = output.get("typingMs", 0)

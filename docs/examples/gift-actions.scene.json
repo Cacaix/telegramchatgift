@@ -1,0 +1,20 @@
+{
+  "schema": "scene.v1",
+  "id": "gift-actions",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "participants": [
+    { "id": "sasha", "name": "Саша" },
+    { "id": "mira", "name": "Мира", "status": "online" }
+  ],
+  "selfId": "sasha",
+  "output": { "profile": "android-xhdpi-dark-v1", "device": "iphone-11", "fps": 30, "durationMs": 14000 },
+  "keyboard": { "mode": "off" },
+  "events": [
+    { "id": "heart", "kind": "gift", "senderId": "mira", "atMs": 100, "chatTime": "19:00", "asset": "love-heart@1", "caption": "Для тебя ❤️" },
+    { "id": "ring", "kind": "gift", "senderId": "mira", "atMs": 2550, "chatTime": "19:01", "asset": "diamond-ring-silver@1" },
+    { "id": "upgrade", "kind": "gift", "senderId": "mira", "atMs": 5750, "chatTime": "19:02", "asset": "heart-locket-valentine@1", "giftAction": "upgrade" },
+    { "id": "sale", "kind": "gift", "senderId": "sasha", "atMs": 8450, "chatTime": "19:03", "asset": "precious-peach-bumblebee@1", "giftAction": "sale", "priceStars": 5000 },
+    { "id": "return", "kind": "gift", "senderId": "sasha", "atMs": 11300, "chatTime": "19:04", "asset": "diamond-ring-silver@1", "giftAction": "auto", "caption": "Пусть будет у тебя!" }
+  ]
+}

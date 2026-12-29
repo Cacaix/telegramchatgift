@@ -30,6 +30,11 @@ FILES = {
     "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/emoji-picker.js": ("emoji-picker.js", "text/javascript; charset=utf-8"),
+    "/gift-events.js": ("gift-events.js", "text/javascript; charset=utf-8"),
+    "/gift-actions.json": (
+        STATIC.parents[1] / "studio/resources/gift-actions.json",
+        "application/json; charset=utf-8",
+    ),
     "/emoji.json": (STATIC.parents[1] / "studio/resources/emoji.json", "application/json; charset=utf-8"),
     "/unicode-license.txt": (
         STATIC.parents[1] / "studio/resources/Unicode-LICENSE.txt",
@@ -483,7 +488,9 @@ class Handler(BaseHTTPRequestHandler):
                 data,
                 mime,
                 "no-cache"
-                if path in {"/", "/emoji.json"} or path.endswith((".js", ".css")) and path != "/player.js"
+                if path in {"/", "/emoji.json", "/gift-actions.json"}
+                or path.endswith((".js", ".css"))
+                and path != "/player.js"
                 else "public, max-age=86400",
             )
         match = DOWNLOAD.fullmatch(path)

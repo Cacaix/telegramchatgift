@@ -23,7 +23,16 @@ import org.telegram.ui.Components.RLottieNative;
 /** A sealed, local input for the Android adapter. No catalog lookup or timing policy here. */
 final class StudioPlan {
     record Row(String id, int localId, long at, int firstFrame, boolean outgoing,
-               int date, String text, String asset, String caption, long typingFrom) {}
+               int date, String text, String asset, String caption, long typingFrom, GiftDisplay display) {}
+    record GiftDisplay(String notice, String price, String channel, String title, String ribbon, boolean celebrate) {
+        static GiftDisplay read(JSONObject event) throws Exception {
+            if (!event.has("asset")) return null;
+            JSONObject spec = event.getJSONObject("giftDisplay");
+            return new GiftDisplay(spec.getString("notice"), spec.getString("price"),
+                event.optString("channel", "").trim(), spec.getString("title"),
+                spec.getString("ribbon"), spec.getBoolean("celebrate"));
+        }
+    }
     record Draft(long at, String text, int pressFrame) {}
 
     final List<Row> rows = new ArrayList<>();
@@ -141,7 +150,7 @@ final class StudioPlan {
                 && (i == 0 || at >= rows.get(i-1).at()+250), "Invalid row ordering");
             rows.add(new Row(e.getString("id"), i+1, at, first, e.getString("senderId").equals(self),
                 timestamp, e.optString("text", ""), e.optString("asset", ""), e.optString("caption", ""),
-                e.optLong("typingFromMs", -1)));
+                e.optLong("typingFromMs", -1), GiftDisplay.read(e)));
         }
         require(!rows.isEmpty(), "Empty plan");
     }

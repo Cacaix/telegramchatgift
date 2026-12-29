@@ -7,13 +7,20 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.BitmapDrawable;
-import android.text.SpannableString;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.StaticLayout;
+import android.text.TextUtils;
 import android.text.Spanned;
 import android.text.style.AbsoluteSizeSpan;
+import android.text.style.TypefaceSpan;
 import android.util.TypedValue;
 import org.telegram.ui.ComposeDrawable;
+import org.telegram.ui.Components.Text;
+import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.Stars.StarGiftUniqueActionLayout;
 import android.widget.ImageView;
 import androidx.core.graphics.Insets;
@@ -83,6 +90,8 @@ import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.HashMap;
 import java.util.Locale;
 
@@ -253,7 +262,7 @@ public class NativeRenderTest {
             translations.put("Gift2ActionTitleTo", "Получатель ·");
             translations.put("Gift2AttributeModel", "Модель");
             translations.put("Gift2AttributeBackdrop", "Фон");
-            translations.put("Gift2AttributeSymbol", "Узор");
+            translations.put("Gift2AttributeSymbol", "Значок");
             translations.put("Gift2UniqueView", "Посмотреть");
             translations.put("ActionGiftStarsView", "Посмотреть");
             translations.put("Gift2ActionOutInfoNoConvert", "Получатель · **%s**");
@@ -394,13 +403,37 @@ public class NativeRenderTest {
         return cell;
     }
 
+    private static final Pattern NOTICE_TOKEN = Pattern.compile("\\{(sender|peer|gift|price|channel)\\}");
+
     static MessageObject giftMessage(StudioPlan plan, StudioPlan.Row row, RecordingGiftInput imported) {
         Scene spec = new Scene("","","","","",imported.title,imported.center,
                                imported.patternColor,imported.collectible);
         MessageObject message = giftMessage(spec, row.localId(), imported, row);
-        SpannableString notice = new SpannableString(row.outgoing()
-                ? plan.selfName + " передал(а) подарок"
-                : plan.otherName + " передал(а) Вам подарок");
+        // Substitute only the template. User text may itself contain braces or dollar signs.
+        var notice = new SpannableStringBuilder();
+        var display = row.display();
+        Matcher matcher = NOTICE_TOKEN.matcher(display.notice());
+        int offset = 0;
+        while (matcher.find()) {
+            notice.append(display.notice(), offset, matcher.start());
+            int start = notice.length();
+            notice.append(switch (matcher.group(1)) {
+                case "sender" -> row.outgoing() ? plan.selfName : plan.otherName;
+                case "peer" -> plan.otherName;
+                case "gift" -> imported.title + imported.displayTitle.substring(imported.title.length())
+                        .replace(' ', '\u00a0');
+                case "price" -> display.price().replace(' ', '\u00a0');
+                case "channel" -> display.channel();
+                default -> throw new IllegalStateException("Unknown gift token");
+            });
+            notice.setSpan(new TypefaceSpan(AndroidUtilities.bold()), start, notice.length(),
+                           Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            offset = matcher.end();
+        }
+        notice.append(display.notice(), offset, display.notice().length());
+        // Apply the body font before the bold values, even when the cell's default paint is bold.
+        notice.setSpan(new TypefaceSpan(Typeface.DEFAULT), 0, notice.length(),
+                       Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | (1 << Spanned.SPAN_PRIORITY_SHIFT));
         notice.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(13)), 0, notice.length(),
                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         message.messageText = notice;
@@ -422,7 +455,8 @@ public class NativeRenderTest {
         if (row != null) {
             String text = row.caption();
             // The editor shows the regular gift's name when no incoming note was supplied.
-            if (text.isEmpty() && !scene.collectible && !service.out) text = scene.object;
+            if (text.isEmpty() && !scene.collectible && (!service.out || !row.display().title().isEmpty()))
+                text = scene.object;
             if (!text.isEmpty()) {
                 caption = new TLRPC.TL_textWithEntities();
                 caption.text = text;
@@ -493,21 +527,36 @@ public class NativeRenderTest {
         if (input.collectible) {
             receiver = cell.starGiftLayout.imageReceiver;
             input.bindPattern(cell.starGiftLayout);
-            // The desktop card groups the public number with spaces, and lists
-            // the symbol above the backdrop. Keep Telegram's native Text objects.
             var layout = cell.starGiftLayout;
+            var display = row.display();
+            int available = (int) layout.getWidth() - AndroidUtilities.dp(12);
+            String heading = display.title().isEmpty()
+                    ? "Подарок от " + (row.outgoing() ? plan.selfName : plan.otherName)
+                    : display.title();
+            Text title = new Text(heading, 14, AndroidUtilities.bold());
+            if (title.getCurrentWidth() > available) {
+                float size = Math.max(11f, 14f * available / title.getCurrentWidth());
+                title = new Text(heading, size, AndroidUtilities.bold()).ellipsize(available);
+            }
+            setField(StarGiftUniqueActionLayout.class, layout, "title", title);
             setField(StarGiftUniqueActionLayout.class, layout, "subtitle",
-                     new org.telegram.ui.Components.Text(input.displayTitle, 12));
-            var table = (ArrayList<?>) getField(StarGiftUniqueActionLayout.class, layout, "table");
-            if (table.size() == 3) {
-                Object backdrop = table.get(1), symbol = table.get(2);
-                Field y = backdrop.getClass().getDeclaredField("y");
-                y.setAccessible(true);
-                float top = y.getFloat(backdrop);
-                y.setFloat(backdrop, y.getFloat(symbol));
-                y.setFloat(symbol, top);
+                     new Text(input.displayTitle, 12).ellipsize(available));
+            if (!display.ribbon().equals("подарок")) {
+                var ribbon = (GiftSheet.RibbonDrawable) getField(
+                        StarGiftUniqueActionLayout.class, layout, "ribbon");
+                ribbon.setColor(0xffdf3650);
+                ribbon.setText(11, display.ribbon(), true);
             }
         } else {
+            if (!row.display().title().isEmpty()) {
+                StaticLayout previous = (StaticLayout) getField(ChatActionCell.class, cell, "giftPremiumTitleLayout");
+                String title = row.display().title();
+                StaticLayout heading = StaticLayout.Builder.obtain(title, 0, title.length(),
+                        previous.getPaint(), previous.getWidth())
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false)
+                    .setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).build();
+                setField(ChatActionCell.class, cell, "giftPremiumTitleLayout", heading);
+            }
             Field field = ChatActionCell.class.getDeclaredField("imageReceiver");
             field.setAccessible(true);
             receiver = (ImageReceiver)field.get(cell);

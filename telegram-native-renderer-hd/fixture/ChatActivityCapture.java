@@ -405,7 +405,7 @@ final class ChatActivityCapture {
                 && material != null
                 && action.getMessageObject() == message) {
             NativeRenderTest.bindGift(plan, row, action, material);
-            celebrateGift();
+            if (row.display().celebrate()) celebrateGift();
         } else if (!(cell instanceof ChatMessageCell bubble)
                 || material != null
                 || bubble.getMessageObject() != message) {

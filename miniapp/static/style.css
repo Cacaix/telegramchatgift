@@ -799,6 +799,7 @@ h2 {
   color: #9eafbf;
 }
 .chat-area {
+  container: chat / size;
   flex: 1;
   position: relative;
   isolation: isolate;
@@ -850,6 +851,17 @@ h2 {
   border-radius: 99px;
   align-self: center;
   flex-shrink: 0;
+}
+.gift-chat .service {
+  border-radius: 16px;
+  line-height: 1.25;
+  font-weight: 450;
+  text-wrap: pretty;
+  text-align: center;
+}
+.gift-chat .service b,
+.gift-notice-preview b {
+  font-weight: 670;
 }
 .day {
   margin-bottom: 6px;
@@ -958,6 +970,10 @@ h2 {
   color: #ffffffe6;
   font-size: 11px;
   font-weight: 550;
+}
+.collectible .gift-ribbon.red {
+  background: #df3650;
+  color: white;
 }
 .gift-edition {
   color: #ffffffdf;
@@ -1363,6 +1379,46 @@ textarea {
   gap: 13px;
   background: #262f3c;
 }
+.gift-form.form {
+  gap: 12px;
+}
+.gift-form .controls {
+  position: sticky;
+  bottom: -1px;
+  padding-block: 8px;
+  margin-block: 0 -8px;
+  background: #1b212b;
+  box-shadow: 0 -6px 6px #1b212b99;
+}
+.gift-form :is(textarea, select, input) {
+  scroll-margin-block: 74px;
+}
+.gift-form textarea {
+  min-height: 62px;
+}
+.gift-settings.stack {
+  gap: 10px;
+}
+.gift-notice-preview {
+  padding: 1px 9px;
+  border-left: 2px solid #438ccc;
+  color: #c5d8ea;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.gift-notice-preview.invalid {
+  color: #ffafb2;
+  border-color: #ec7a82;
+}
+.gift-settings select:disabled {
+  color: var(--dim);
+  opacity: 1;
+  appearance: none;
+}
+.gift-settings .inline > :first-child {
+  flex: 1.3;
+}
 .selected-gift {
   background: #262f3c;
   display: flex;
@@ -1378,6 +1434,8 @@ textarea {
 .selected-gift .stack {
   gap: 4px;
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .selected-gift small {
   font-weight: 400;
@@ -1846,5 +1904,37 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+  }
+}
+
+/* The live composer and a short viewport both reduce the available chat height. */
+@container chat (max-height: 394px) {
+  #messages {
+    padding-block: 10px;
+  }
+  .gift-card.collectible {
+    padding-block: 8px 10px;
+  }
+  .gift-chat .gift-card .art {
+    width: clamp(58px, calc(100cqh - 248px), 96px);
+    height: clamp(58px, calc(100cqh - 248px), 96px);
+    margin-bottom: 2px;
+  }
+  .gift-details {
+    gap: 3px 9px;
+    margin-block: 4px 2px;
+  }
+}
+@container chat (max-height: 300px) {
+  .gift-chat .gift-card {
+    padding-block: 6px;
+  }
+  .gift-chat .gift-card .art {
+    height: 54px;
+    width: 54px;
+  }
+  .gift-chat .view-gift {
+    padding-block: 4px;
+    margin-top: 2px;
   }
 }

@@ -31,6 +31,8 @@ curl.exe --fail --remove-on-error -H "Content-Type: application/json" --data-bin
 
 ### Подарки Telegram
 
+Уведомление над подарком по умолчанию выбирается автоматически, без цены. В редакторе откройте «Подарок» → «Событие подарка», чтобы показать улучшение, продажу или другое действие. [Все варианты](docs/gifts.md#actions) · [Пример JSON](docs/examples/gift-actions.scene.json)
+
 [Установите каталог](docs/gifts.md) командой `python -m studio.gifts --starter` в подготовленном Linux или WSL. Если контейнер уже работает, выполните `docker compose restart api` и дождитесь готовности. В наборе 10 обычных и 3 коллекционных подарка. Проверить список и снять [сцену с сердцем и кольцом](docs/examples/gifts.scene.json) можно из PowerShell.
 
 ```powershell

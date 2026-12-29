@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -18,7 +19,7 @@ from studio.adapters.verify import check_label, check_stream, reference_label
 from studio.cli import main
 from studio.errors import Problem
 from studio.media.application import Catalog
-from studio.staging.application import emoji_keys, prepare
+from studio.staging.application import emoji_keys, gift_actions, prepare
 from studio.staging.domain import first_frame, freeze_scenario
 from studio.video import DEVICES, FPS, viewport
 from studio.wire import Snapshot, canonical
@@ -417,6 +418,140 @@ class StageTest(unittest.TestCase):
         }
         scene["events"][1]["text"] = "м"
         self.assertEqual([d["atMs"] for d in self.plan(scene)["draftChanges"]], [0, 800, 1500])
+
+    @staticmethod
+    def gift_scene(**fields):
+        scene = example()
+        event = {
+            "id": "gift",
+            "kind": "gift",
+            "senderId": "mira",
+            "atMs": 100,
+            "chatTime": "19:00",
+            "asset": "moon-demo@1",
+        }
+        scene["events"] = [{**event, **fields}]
+        return scene
+
+    def test_default_notice_depends_on_actual_asset_and_perspective(self):
+        for asset, incoming, outgoing in (
+            ("star-demo@1", "{sender} отправил(а) Вам подарок", "Вы отправили подарок"),
+            (
+                "moon-demo@1",
+                "{sender} передал(а) Вам уникальный коллекционный подарок",
+                "Вы передали уникальный коллекционный подарок",
+            ),
+        ):
+            doc = self.gift_scene(asset=asset, caption="Привет!")
+            for who, notice in (("sasha", incoming), ("mira", outgoing)):
+                doc["selfId"] = who
+                (event,) = self.plan(doc)["events"]
+                self.assertNotIn("giftAction", event)
+                self.assertEqual(
+                    event["giftDisplay"],
+                    {
+                        "notice": notice,
+                        "price": "",
+                        "title": "",
+                        "ribbon": "подарок",
+                        "celebrate": True,
+                    },
+                )
+                self.assertEqual(event["caption"], "Привет!")
+                doc["events"][0]["giftAction"] = "auto"
+                self.assertEqual(self.plan(doc)["events"][0]["giftDisplay"], event["giftDisplay"])
+                del doc["events"][0]["giftAction"]
+
+    def test_gift_actions_match_schema_and_validate_each_available_direction(self):
+        actions = gift_actions()
+        fields = scene_schema()["properties"]["events"]["items"]["properties"]
+        self.assertEqual(fields["giftAction"]["enum"], ["auto", *actions])
+        for key, rule in actions.items():
+            for kind, asset in (("regular", "star-demo@1"), ("collectible", "moon-demo@1")):
+                with self.subTest(key=key, kind=kind):
+                    doc = self.gift_scene(asset=asset, giftAction=key)
+                    event = doc["events"][0]
+                    if rule.get("price"):
+                        self.problem(doc, "BAD_INPUT", "/events/0/priceStars")
+                        event["priceStars"] = 5021
+                    if rule.get("channel"):
+                        self.problem(doc, "BAD_INPUT", "/events/0/channel")
+                        event["channel"] = "@news"
+                    if rule.get("kind", kind) != kind:
+                        self.problem(doc, "ASSET_INCOMPATIBLE", "/events/0/giftAction")
+                        continue
+                    for who, side in (("sasha", "in"), ("mira", "out")):
+                        doc["selfId"] = who
+                        display = self.plan(doc)["events"][0]["giftDisplay"]
+                        template = display["notice"]
+                        self.assertEqual(template, rule[side])
+                        self.assertNotRegex(
+                            re.sub(r"\{(sender|peer|gift|price|channel)\}", "", template), r"[{}]"
+                        )
+                        self.assertEqual("{price}" in template, bool(rule.get("price")))
+                        self.assertEqual("{channel}" in template, bool(rule.get("channel")))
+                        self.assertEqual(display["price"], "5 021 звезду" if rule.get("price") else "")
+                        self.assertEqual(
+                            display["celebrate"], key not in {"offer", "declined", "expired", "burned"}
+                        )
+                        expected = "продан" if (side == "out" and key == "sale") else "подарок"
+                        self.assertEqual(display["ribbon"], "сожжён" if key == "burned" else expected)
+                    if not rule.get("price"):
+                        self.problem(
+                            self.gift_scene(**{**event, "priceStars": 1}),
+                            "BAD_INPUT",
+                            "/events/0/priceStars",
+                        )
+                    event.pop("priceStars", None)
+                    event["priceTon"] = "999999999.999999999"
+                    if rule.get("price") == "either":
+                        self.assertEqual(
+                            self.plan(doc)["events"][0]["giftDisplay"]["price"], "999 999 999,999999999 TON"
+                        )
+                    else:
+                        self.problem(doc, "BAD_INPUT", "/events/0/priceTon")
+
+    def test_gift_amounts_are_formatted_without_floating_point_rounding(self):
+        for value, expected in (
+            ({"priceStars": 1}, "1 звезду"),
+            ({"priceStars": 112}, "112 звёзд"),
+            ({"priceStars": 1024}, "1 024 звезды"),
+            ({"priceTon": "0.000000001"}, "0,000000001 TON"),
+            ({"priceTon": "1000.010000000"}, "1 000,01 TON"),
+        ):
+            doc = self.gift_scene(giftAction="purchase", **value)
+            self.assertEqual(self.plan(doc)["events"][0]["giftDisplay"]["price"], expected)
+
+    def test_bad_gift_fields_identify_the_offending_property(self):
+        for name, value in (
+            ("giftAction", "sale"),
+            ("channel", "@news"),
+            ("priceStars", 1),
+            ("priceTon", "1"),
+        ):
+            doc = example()
+            doc["events"][0][name] = value
+            self.problem(doc, "BAD_INPUT", f"/events/0/{name}")
+        for value in (0, -1, "1", 1_000_000_000):
+            self.problem(
+                self.gift_scene(giftAction="sale", priceStars=value), "BAD_INPUT", "/events/0/priceStars"
+            )
+        for value in ("0", "0.00", "1.1\n", 1, "1,23", "1e2", "0.0000000001", "01", "1000000000"):
+            self.problem(
+                self.gift_scene(giftAction="sale", priceTon=value), "BAD_INPUT", "/events/0/priceTon"
+            )
+        for channel in ("", "  ", "x\n", "я" * 65):
+            self.problem(
+                self.gift_scene(giftAction="channel", channel=channel), "BAD_INPUT", "/events/0/channel"
+            )
+        self.problem(self.gift_scene(channel="@news"), "BAD_INPUT", "/events/0/channel")
+        self.problem(
+            self.gift_scene(giftAction="sale", priceStars=4, priceTon="1"),
+            "BAD_INPUT",
+            "/events/0/priceTon",
+        )
+        self.problem(self.gift_scene(giftAction="unknown"), "BAD_INPUT", "/events/0/giftAction")
+        self.problem(self.gift_scene(giftDisplay={"notice": "Не из каталога"}), "BAD_INPUT")
 
     def test_control_gift_window_and_assets(self):
         scene = example("static")
