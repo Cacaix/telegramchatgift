@@ -15,6 +15,8 @@ const glyphs = {
   cloud: "M8 18H6a5 5 0 0 1-.7-9.9 7 7 0 0 1 13.4 1.5A4.2 4.2 0 0 1 19 18h-1m-9-4 2.5 2.5L16 12",
   play: "M6 4a1 1 0 0 1 1.55-.83l12.1 8a1 1 0 0 1 0 1.66l-12.1 8A1 1 0 0 1 6 20z",
   pause: "M6 4h4v16H6zM14 4h4v16h-4z",
+  previous: "M5 5v14M19 5 9 12l10 7z",
+  next: "M19 5v14M5 5l10 7-10 7z",
   expand: "M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5",
   shrink: "M9 4v5H4m11-5v5h5M4 15h5v5m6 0v-5h5",
   plus: "M5 12h14M12 5v14",
@@ -43,7 +45,7 @@ function icon(name, size = 20) {
     height: size,
     viewBox: "0 0 24 24",
     "aria-hidden": true,
-    fill: ["play", "pause"].includes(name) ? "currentColor" : "none",
+    fill: ["play", "pause", "previous", "next"].includes(name) ? "currentColor" : "none",
     stroke: "currentColor",
     "stroke-linecap": "round",
     "stroke-linejoin": "round",
@@ -96,11 +98,10 @@ function field(name, node) {
 }
 
 export function preciseTime(ms) {
-  const part = pad(Math.floor(ms / 1000) % 60);
   const fraction = String(Math.floor(ms) % 1000)
     .padStart(3, "0")
     .replace(/0+$/, "");
-  return pad(Math.floor(ms / 60000)) + ":" + part + (fraction ? "," + fraction : "");
+  return stamp(ms) + (fraction ? "," + fraction : "");
 }
 
 export { $, button, el, field, icon, input, saveLink, stamp };

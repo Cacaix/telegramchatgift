@@ -138,10 +138,36 @@
           </div>
           <div class="live-composer" hidden><span id="typingPreview"></span></div>
           <div class="player">
-            <button id="play" class="ico" data-icon="play" aria-label="Воспроизвести"></button>
-            <span id="current">00:00</span>
-            <input type="range" min="0" value="0" max="1" id="seek" aria-label="Позиция в видео" />
-            <span id="duration">00:00</span>
+            <div class="rail">
+              <div id="marks" aria-hidden="true"></div>
+              <input
+                type="range"
+                min="0"
+                value="0"
+                max="1"
+                id="seek"
+                aria-label="Позиция в видео"
+                title="Стрелки — по кадрам, Shift и стрелки — по событиям"
+              />
+            </div>
+            <div class="transport">
+              <button
+                id="previousEvent"
+                class="ico"
+                data-icon="previous"
+                aria-label="Предыдущее событие"
+                title="Предыдущее событие"
+              ></button>
+              <button id="play" class="ico" data-icon="play" aria-label="Воспроизвести"></button>
+              <button
+                id="nextEvent"
+                class="ico"
+                data-icon="next"
+                aria-label="Следующее событие"
+                title="Следующее событие"
+              ></button>
+            </div>
+            <div class="readout"><span id="current">00:00</span> / <span id="duration">00:00</span></div>
             <button
               class="ico"
               id="mobileZoom"

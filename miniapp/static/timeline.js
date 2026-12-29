@@ -4,6 +4,27 @@ const firstMs = (frame, fps) => Math.floor(((frame - 1) * 1000) / fps) + 1;
 const hasKeys = (text) => !/[^а-яА-ЯёЁa-zA-Z0-9 .,?!:;-]|  /.test(text);
 const keyboard = (replyIds) => (replyIds.length ? { mode: "live", replyIds } : { mode: "off" });
 
+// Frame timestamps in the native capture are integer milliseconds rounded down.
+// An event timestamp can be between frames. Jumps still land on the exact event.
+export function positionAt(events, ms) {
+  let count = 0;
+  while (count < events.length && events[count].atMs <= ms) count++;
+  const previous = events[count - 1]?.atMs === ms ? count - 2 : count - 1;
+  return { count, previous, next: count < events.length ? count : -1 };
+}
+
+export function adjacentFrame(ms, { fps, durationMs }, direction) {
+  const frame = direction > 0 ? frameAt(ms + 1, fps) : frameAt(ms, fps) - 1;
+  return Math.max(0, Math.min(durationMs, Math.floor((frame * 1000) / fps)));
+}
+
+// Match StudioPlan.GiftTrack.update, including a loop and the final displayed sample.
+export function giftFrame(ms, { fps, durationMs }, atMs, frameRate, totalFrames) {
+  const sample = frameAt(Math.min(durationMs, ms + 1), fps) - 1;
+  const elapsed = Math.max(0, Math.floor((sample * 1000) / fps) - atMs);
+  return Math.floor((elapsed * frameRate) / 1000) % totalFrames;
+}
+
 function slotFor(e, previous, fps) {
   const prior = frameAt(previous?.atMs || 0, fps);
   const send = frameAt(e.atMs, fps);

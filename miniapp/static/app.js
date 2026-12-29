@@ -1,5 +1,13 @@
-import { $, button, el, field, icon, input, preciseTime, saveLink, stamp } from "./ui.js";
-import { frameAt, setTyping, typingSlots, typingSteps } from "./timeline.js";
+import { $, button, el, field, icon, input, preciseTime, saveLink } from "./ui.js";
+import {
+  adjacentFrame,
+  frameAt,
+  giftFrame,
+  positionAt,
+  setTyping,
+  typingSlots,
+  typingSteps,
+} from "./timeline.js";
 import { dialogueEditor, typingEditor } from "./scene-tools.js";
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
@@ -51,7 +59,31 @@ function toast(text) {
   $("#toast").hidden = false;
   toastTimer = setTimeout(() => ($("#toast").hidden = true), 3600);
 }
-function artwork(ref, mode = "still") {
+// Only visible chat gifts follow the playhead. Shelf tiles keep their hover behaviour.
+const chatGifts = new Map();
+const visibility = new IntersectionObserver(
+  (entries) => {
+    for (const { target, isIntersecting } of entries) {
+      const gift = chatGifts.get(target);
+      if (!gift) continue;
+      gift.visible = isIntersecting;
+      syncGift(gift);
+    }
+  },
+  { root: $("#messages") },
+);
+function syncGift(gift) {
+  if (!gift.visible) return;
+  const { item, atMs, still } = gift;
+  const frame = reduceMotion.matches
+    ? still
+    : giftFrame(clock, draft.output, atMs, item.frameRate, item.totalFrames);
+  if (frame === gift.frame) return;
+  gift.frame = frame;
+  item.goToAndStop(frame, true);
+}
+
+function artwork(ref, mode = "still", atMs = 0) {
   const box = el("div", "art");
   const fallback = icon("gift");
   fallback.classList.add("placeholder");
@@ -84,12 +116,15 @@ function artwork(ref, mode = "still") {
       item.totalFrames - 1,
       Math.floor(item.frameRate * (ref === "love-heart@1" ? 2.45 : 1.45)),
     );
-    if (mode === "animate" && !matchMedia("(prefers-reduced-motion: reduce)").matches) item.play();
+    if (mode === "timeline") {
+      chatGifts.set(box, { item, atMs, still, visible: false });
+      visibility.observe(box);
+    } else if (mode === "animate" && !reduceMotion.matches) item.play();
     else item.goToAndStop(still, true);
     if (mode === "hover") {
       const owner = box.parentElement;
       owner.onpointerenter = () => {
-        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) item.goToAndPlay(0, true);
+        if (!reduceMotion.matches) item.goToAndPlay(0, true);
       };
       owner.onpointerleave = () => item.goToAndStop(still, true);
     }
@@ -99,6 +134,7 @@ function artwork(ref, mode = "still") {
 new MutationObserver(() => {
   for (const [box, anim] of instances)
     if (!box.isConnected) {
+      if (chatGifts.delete(box)) visibility.unobserve(box);
       instances.delete(box);
       anim.destroy();
     }
@@ -503,10 +539,13 @@ function draw() {
         b.querySelector(".meta").append(key);
         b.title = "С набором на клавиатуре";
       }
+      const jump = button(preciseTime(e.atMs), "time", () => jumpToEvent(i));
+      jump.title = "Показать в предпросмотре";
+      jump.setAttribute("aria-label", "Перейти к событию " + (i + 1) + " · " + jump.textContent);
       line.append(
         handle,
         b,
-        button(stamp(e.atMs), "time", () => editEvent(i)),
+        jump,
         button("Изменить событие " + (i + 1), "ico", () => editEvent(i), "more", true),
       );
       return line;
@@ -518,7 +557,14 @@ function draw() {
   $("#stageMark").hidden = !peer.status;
   $("#contact").textContent = peer.name;
   $("#dimensions").textContent = "720 × 1600  ·  " + draft.output.fps + " fps";
-  $("#duration").textContent = stamp(draft.output.durationMs);
+  $("#duration").textContent = preciseTime(draft.output.durationMs);
+  $("#marks").replaceChildren(
+    ...draft.events.map((e) => {
+      const mark = el("i", e.kind === "gift" ? "gift" : e.senderId === draft.selfId ? "mine" : "");
+      mark.style.left = (e.atMs * 100) / draft.output.durationMs + "%";
+      return mark;
+    }),
+  );
   $("#seek").max = draft.output.durationMs;
   seek(draft.output.durationMs, true);
 }
@@ -578,7 +624,7 @@ function chatItem(e, i) {
   const card = el(
     "div",
     "gift-card",
-    artwork(e.asset, playing ? "animate" : "still"),
+    artwork(e.asset, "timeline", e.atMs),
     el("strong", "truncate", "Подарок от " + sender),
   );
   if (g.kind === "collectible") {
@@ -673,10 +719,45 @@ function drawConfetti(ms, count) {
   confetti.hidden = !ctx;
 }
 reduceMotion.addEventListener("change", () => {
-  if (draft) drawConfetti(clock, draft.events.filter((e) => e.atMs <= clock).length);
+  if (draft) seek(clock);
 });
+
+const compact = matchMedia("(max-width: 760px)");
+let currentLine;
+// Keep the newest visible bubble above the controls after rotation or a Telegram viewport resize.
+new ResizeObserver(([entry]) => {
+  const panel = entry.target;
+  if (panel.clientHeight) panel.scrollTop = panel.scrollHeight;
+}).observe($("#messages"));
+
+function jumpToEvent(index) {
+  const row = draft.events[index];
+  if (!row) return;
+  stop();
+  if (compact.matches && !main.classList.contains("show-preview")) {
+    tab(true);
+    $("#play").focus({ preventScroll: true });
+  }
+  seek(row.atMs);
+  $("#messages").scrollTop = $("#messages").scrollHeight;
+}
+function followEvent(count, reset) {
+  const events = $("#events");
+  const line = events.children[count - 1];
+  if (line === currentLine) return;
+  currentLine?.removeAttribute("aria-current");
+  currentLine = line;
+  if (!line) return;
+  line.setAttribute("aria-current", "step");
+  if (reset || compact.matches || document.body.classList.contains("zoomed")) return;
+  // Scroll inside the event list only. The document and the user's focus stay put.
+  const row = line.getBoundingClientRect();
+  const bounds = events.getBoundingClientRect();
+  if (row.bottom > bounds.bottom) events.scrollTop += row.bottom - bounds.bottom;
+  else if (row.top < bounds.top) events.scrollTop += row.top - bounds.top;
+}
 function seek(ms, reset = false) {
-  clock = ms;
+  clock = ms = Math.floor(ms);
   if (draft.keyboard.mode === "live") {
     const preview = $("#typingPreview");
     let text = "";
@@ -692,7 +773,10 @@ function seek(ms, reset = false) {
   const messages = $("#messages");
   if (reset) messages.replaceChildren();
   if (!messages.children.length) messages.append(el("div", "day", prettyDate(draft.chatDate)));
-  const count = draft.events.filter((e) => e.atMs <= ms).length;
+  const { count, previous, next } = positionAt(draft.events, ms);
+  $("#previousEvent").disabled = previous < 0;
+  $("#nextEvent").disabled = next < 0;
+  followEvent(count, reset);
   let changed = reset;
   while (messages.children.length > count + 1) {
     messages.lastChild.remove();
@@ -704,23 +788,29 @@ function seek(ms, reset = false) {
     changed = true;
   }
   if (changed) messages.scrollTop = messages.scrollHeight;
+  for (const gift of chatGifts.values()) syncGift(gift);
   drawConfetti(ms, count);
   $("#seek").value = ms;
   $("#seek").style.setProperty("--pos", (ms * 100) / draft.output.durationMs + "%");
-  $("#current").textContent = stamp(ms);
+  updateReadout();
+}
+function updateReadout() {
+  const time = preciseTime(playing ? Math.floor(clock / 100) * 100 : clock);
+  if ($("#current").textContent !== time) $("#current").textContent = time;
+  const label = time + " из " + $("#duration").textContent;
+  if ($("#seek").getAttribute("aria-valuetext") !== label) $("#seek").setAttribute("aria-valuetext", label);
 }
 function stop() {
   playing = false;
   cancelAnimationFrame(animationId);
   $("#play").replaceChildren(icon("play"));
   $("#play").setAttribute("aria-label", "Воспроизвести");
-  for (const [box, item] of instances) if (box.closest(".gift-chat")) item.pause();
+  if (draft) updateReadout();
 }
 function play() {
   if (playing) return stop();
   playing = true;
   if (clock >= draft.output.durationMs) seek(0, true);
-  for (const [box, item] of instances) if (box.closest(".gift-chat")) item.play();
   $("#play").replaceChildren(icon("pause"));
   $("#play").setAttribute("aria-label", "Пауза");
   const start = performance.now() - clock;
@@ -1157,12 +1247,16 @@ const videos = createVideoPanel({
     seek(clock);
   },
 });
+let editorY = 0;
 function tab(preview) {
+  const changing = preview !== main.classList.contains("show-preview");
+  if (changing && preview) editorY = window.scrollY;
   main.classList.toggle("show-preview", preview);
   $("#editTab").setAttribute("aria-pressed", !preview);
   $("#previewTab").setAttribute("aria-pressed", preview);
   if (preview) seek(clock, true);
   else stop();
+  if (changing && compact.matches) window.scrollTo(0, preview ? 0 : editorY);
   backState();
 }
 function zoom() {
@@ -1201,6 +1295,17 @@ sheet.onclick = (e) => {
   }
 };
 $("#play").onclick = play;
+const moveEvent = (direction) => jumpToEvent(positionAt(draft.events, clock)[direction]);
+$("#previousEvent").onclick = () => moveEvent("previous");
+$("#nextEvent").onclick = () => moveEvent("next");
+$("#seek").onkeydown = (event) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  event.preventDefault();
+  const forward = event.key === "ArrowRight";
+  if (event.shiftKey) return moveEvent(forward ? "next" : "previous");
+  stop();
+  seek(adjacentFrame(clock, draft.output, forward ? 1 : -1));
+};
 $("#seek").oninput = (e) => {
   stop();
   seek(Number(e.target.value));

@@ -4,10 +4,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  adjacentFrame,
   frameAt,
+  giftFrame,
   insertDialogue,
   parseDialogue,
   planTyping,
+  positionAt,
   setTyping,
   typingSlots,
   typingSteps,
@@ -16,6 +19,47 @@ import {
 const example = () =>
   JSON.parse(readFileSync(new URL("../docs/examples/live-gift.scene.json", import.meta.url)));
 const options = { append: false, tempo: "normal", type: true, first: "peer", time: "19:00" };
+
+test("jump from a gap, directly on an event, before the first and after the last", () => {
+  const events = [{ atMs: 200 }, { atMs: 1055 }, { atMs: 5000 }];
+  assert.deepEqual(positionAt(events, 0), { count: 0, previous: -1, next: 0 });
+  assert.deepEqual(positionAt(events, 200), { count: 1, previous: -1, next: 1 });
+  assert.deepEqual(positionAt(events, 1054), { count: 1, previous: 0, next: 1 });
+  assert.deepEqual(positionAt(events, 1055), { count: 2, previous: 0, next: 2 });
+  assert.deepEqual(positionAt(events, 5000), { count: 3, previous: 1, next: -1 });
+  assert.deepEqual(positionAt(events, 5100), { count: 3, previous: 2, next: -1 });
+});
+
+test("arrow keys step through exact frame timestamps in both directions", () => {
+  for (const fps of [24, 30]) {
+    const output = { fps, durationMs: 8734 };
+    let ms = 0;
+    for (let frame = 1; frame < frameAt(output.durationMs, fps); frame++) {
+      const next = adjacentFrame(ms, output, 1);
+      assert.equal(next, Math.floor((frame * 1000) / fps));
+      assert.equal(adjacentFrame(next, output, -1), ms);
+      ms = next;
+    }
+    assert.equal(adjacentFrame(ms, output, 1), output.durationMs);
+    assert.equal(adjacentFrame(output.durationMs, output, -1), ms);
+    assert.equal(adjacentFrame(0, output, -1), 0);
+  }
+});
+
+test("seeking a looping gift uses the native clock and never renders a frame past the end", () => {
+  for (const fps of [24, 30]) {
+    const output = { fps, durationMs: 9000 };
+    const animation = (ms) => giftFrame(ms, output, 3201, 60, 127);
+    assert.equal(animation(3201), 0);
+    for (let n = 9 * fps - 1; n >= 0; n--) {
+      const ms = Math.floor((n * 1000) / fps);
+      const expected = Math.floor((Math.max(0, ms - 3201) * 60) / 1000) % 127;
+      assert.equal(animation(ms), expected);
+      assert.equal(animation(ms + 1), expected);
+    }
+    assert.equal(animation(9000), animation(8999));
+  }
+});
 
 test("speaker labels, clock, blank lines, bare text, links and emojis", () => {
   const text =

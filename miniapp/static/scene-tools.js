@@ -175,7 +175,11 @@ export function typingEditor(scene, modal, commit) {
           : preciseTime(e.atMs) + (checkbox.checked ? " · с набором" : " · сразу");
     });
     all.textContent = selected.size === selectable.length ? "Снять выбор" : "Выбрать все";
-    apply.disabled = next.output.durationMs > 120000;
+    const tooLong = next.output.durationMs > 120000;
+    const unchanged =
+      selected.size === (scene.keyboard.replyIds?.length || 0) &&
+      (scene.keyboard.replyIds || []).every((id) => selected.has(id));
+    apply.disabled = tooLong || unchanged;
     const hint = shift
       ? "Последующие события сдвинутся на " +
         seconds(shift) +
@@ -184,11 +188,15 @@ export function typingEditor(scene, modal, commit) {
         "."
       : selected.size
         ? "С набором · " + selected.size + " из " + slots.length + ". Время отправки сохранится."
-        : "Все реплики появятся сразу. Клавиатура будет выключена.";
-    report(note, hint + (apply.disabled ? " Лимит — 120 с. Снимите часть отметок." : ""), apply.disabled);
+        : scene.keyboard.mode === "live"
+          ? "Все реплики появятся сразу. Клавиатура будет выключена."
+          : "Клавиатура выключена. Отметьте ответы, которые нужно набрать.";
+    report(note, hint + (tooLong ? " Лимит — 120 с. Снимите часть отметок." : ""), tooLong);
     apply.textContent = shift
-      ? "Добавить паузы и применить"
-      : selected.size
+      ? changes.size === 1
+        ? "Добавить паузу и применить"
+        : "Добавить паузы и применить"
+      : selected.size || unchanged
         ? "Применить"
         : "Выключить клавиатуру";
   }
