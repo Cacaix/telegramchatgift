@@ -8,7 +8,7 @@ import {
   typingSlots,
   typingSteps,
 } from "./timeline.js";
-import { dialogueEditor, typingEditor } from "./scene-tools.js";
+import { typingEditor } from "./scene-tools.js";
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
@@ -303,12 +303,6 @@ function drawKeyboard() {
 }
 function chooseTyping() {
   typingEditor(draft, modal, (scene) => commit(scene, { preserveKeyboard: true }));
-}
-function pasteDialogue() {
-  dialogueEditor(draft, liveAvailable, modal, (scene) => {
-    commit(scene, { preserveKeyboard: true });
-    $("#events").scrollTop = $("#events").scrollHeight;
-  });
 }
 function toggleKeyboard() {
   const next = clone(draft);
@@ -1181,7 +1175,6 @@ function picker(select = (ref) => editEvent(-1, ref), cancel) {
 function more() {
   modal("Действия со сценой");
   content.append(
-    button("Вставить диалог", "list-action", pasteDialogue, "dialogue"),
     button("Недавние видео", "list-action", videos.history, "video"),
     button("Загрузить JSON", "list-action", () => $("#import").click(), "upload"),
     button(
@@ -1287,7 +1280,6 @@ $("#undo").onclick = () => historyStep(undo, redo);
 $("#keyboardToggle").prepend(icon("keyboard", 24));
 $("#keyboardToggle").onclick = toggleKeyboard;
 $("#typingOptions").onclick = chooseTyping;
-$("#pasteDialogue").onclick = pasteDialogue;
 $(".live-composer").prepend(icon("keyboard", 21));
 $(".live-composer").append(icon("plane", 18));
 $("#redo").onclick = () => historyStep(redo, undo);

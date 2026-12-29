@@ -1,13 +1,7 @@
-import { $, button, el, field, input, preciseTime } from "./ui.js";
-import { insertDialogue, planTyping, typingSlots } from "./timeline.js";
+import { $, button, el, input, preciseTime } from "./ui.js";
+import { planTyping, typingSlots } from "./timeline.js";
 
 const seconds = (ms) => (ms / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " с";
-function options(items, selected) {
-  const select = el("select");
-  for (const [value, label] of items) select.append(new Option(label, value));
-  select.value = selected;
-  return select;
-}
 function report(node, message, error = false) {
   node.className = error ? "error" : "hint";
   node.textContent = message;
@@ -21,115 +15,6 @@ function confirmScene(action, getScene, commit, note) {
       note.scrollIntoView({ block: "nearest" });
     }
   };
-}
-
-export function dialogueEditor(scene, available, modal, commit) {
-  modal("Вставить диалог");
-  const peer = scene.participants.find((p) => p.id !== scene.selfId);
-  const self = scene.participants.find((p) => p.id === scene.selfId);
-  const last = scene.events.at(-1);
-  const first = options(
-    [
-      [peer.id, peer.name],
-      [self.id, self.name],
-    ],
-    last.senderId === self.id ? peer.id : self.id,
-  );
-  const mode = options(
-    [
-      ["append", "В конец"],
-      ["replace", "Заменить"],
-    ],
-    "append",
-  );
-  const tempo = options(
-    [
-      ["fast", "Быстрый"],
-      ["normal", "Обычный"],
-      ["slow", "Спокойный"],
-    ],
-    "normal",
-  );
-  const time = input("time", last.chatTime, { required: true });
-  const type = input("checkbox", "", { checked: scene.keyboard.mode === "live" });
-  const keyboardLabel = el("label", "check-line", type, "Набирать новые ответы на клавиатуре");
-  keyboardLabel.hidden = !available && !type.checked;
-  const text = input("textarea", "", {
-    rows: 5,
-    maxLength: 100000,
-    placeholder: "[19:00] " + peer.name + ": Ты где?\nЯ: Уже у входа.\n[19:01] " + peer.name + ": Жду!",
-  });
-  const summary = el("p", "hint");
-  summary.setAttribute("role", "status");
-  const preview = el("div", "dialogue-sample");
-  const apply = button("Добавить", "primary");
-  const warning = el("p", "hint", "Сообщения и подарки в сцене будут заменены. Действие можно отменить.");
-  const build = () => {
-    if (!time.value) throw new Error("Укажите начальное время в чате.");
-    return insertDialogue(scene, text.value, {
-      append: mode.value === "append",
-      first: first.value,
-      tempo: tempo.value,
-      time: time.value,
-      type: type.checked,
-    });
-  };
-  function update() {
-    preview.replaceChildren();
-    apply.disabled = true;
-    warning.hidden = mode.value === "append";
-    apply.textContent = warning.hidden ? "Добавить" : "Заменить события";
-    if (!text.value.trim()) return report(summary, "");
-    try {
-      const proposed = build();
-      for (const row of proposed.rows) {
-        const mine = row.senderId === scene.selfId;
-        preview.append(
-          el(
-            "div",
-            mine ? "sample-row me" : "sample-row",
-            el("small", "", preciseTime(row.atMs)),
-            el("b", "truncate", mine ? self.name : peer.name),
-            el("span", "truncate", row.text),
-          ),
-        );
-      }
-      const outgoing = proposed.rows.filter((e) => e.senderId === scene.selfId).length;
-      const stats = [
-        "Реплик: " + proposed.rows.length,
-        "Ролик: " + seconds(proposed.scene.output.durationMs),
-      ];
-      if (type.checked && outgoing) stats.push("С набором: " + proposed.typed + " из " + outgoing);
-      report(summary, stats.join(" · "));
-      apply.disabled = false;
-    } catch (err) {
-      report(summary, err.message, true);
-    }
-  }
-  mode.onchange = () => {
-    time.value = mode.value === "append" ? last.chatTime : scene.events[0].chatTime;
-    first.value = mode.value === "append" && last.senderId !== self.id ? self.id : peer.id;
-    update();
-  };
-  for (const node of [first, tempo, time, type, text]) node.addEventListener("input", update);
-  confirmScene(apply, () => build().scene, commit, summary);
-  $("#content").append(
-    el(
-      "p",
-      "hint",
-      "По одной реплике на строку. Перед текстом можно указать время в скобках и имя с двоеточием. Без имён участники говорят по очереди.",
-    ),
-    field("Текст диалога", text),
-    el("div", "inline", field("Действие", mode), field("Темп", tempo)),
-    el("div", "inline", field("Кто начинает", first), field("Время в чате", time)),
-    keyboardLabel,
-    warning,
-    preview,
-    summary,
-    apply,
-  );
-  update();
-  text.focus();
 }
 
 export function typingEditor(scene, modal, commit) {
