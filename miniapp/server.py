@@ -229,6 +229,7 @@ class Gateway(ThreadingHTTPServer):
         self.origin = public_origin(url) if url else ""
         self.public_url = self.origin + public_prefix(prefix)
         self.index = None
+        self.last_catalog = None
         if index:
             snapshot = json.loads(Path(index).read_bytes())
             if snapshot.get("purpose") != "private-demo" or not isinstance(snapshot.get("gifts"), list):
@@ -289,15 +290,33 @@ class Gateway(ThreadingHTTPServer):
         # A separate renderer may be offline. Editing uses the same mounted catalog snapshot.
         if self.index is not None:
             return [dict(gift) for gift in self.index]
-        conn = self.upstream()
-        try:
-            conn.request("GET", "/v1/gifts")
-            with conn.getresponse() as response:
-                if response.status != 200:
-                    raise OSError
-                return json.loads(response.read(2**20))["gifts"]
-        finally:
-            conn.close()
+        # Reuse the base catalog for the concurrent tile requests on startup. A
+        # renderer restart must not prevent reopening a draft or a finished video.
+        # Imported gifts are per owner and must never enter this shared snapshot.
+        cached = self.last_catalog
+        if cached is None or cached[0] <= time.monotonic():
+            conn = self.upstream()
+            conn.timeout = 3
+            try:
+                conn.request("GET", "/v1/gifts")
+                with conn.getresponse() as response:
+                    if response.status != 200:
+                        raise OSError
+                    items = json.loads(response.read(2**20))["gifts"]
+                    if not isinstance(items, list) or not all(
+                        isinstance(g, dict) and "asset" in g and "kind" in g for g in items
+                    ):
+                        raise ValueError
+                    cached = (time.monotonic() + 5, items)
+                    self.last_catalog = cached
+            except (OSError, ValueError, KeyError, TypeError, RecursionError, http.client.HTTPException):
+                if cached is None:
+                    raise OSError("Renderer catalog unavailable") from None
+                cached = (time.monotonic() + 5, cached[1])
+                self.last_catalog = cached
+            finally:
+                conn.close()
+        return [dict(gift) for gift in cached[1]]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -422,21 +441,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.delivery_slot.acquire(blocking=False):
             return self.reply(429, {"code": "DELIVERY_BUSY"})
         try:
-            item, stream = self.server.downloads.open(key, uid)
-            if not stream:
-                return self.reply(404, {"code": "EXPIRED"})
-            with stream:
-                size = os.fstat(stream.fileno()).st_size
-                if size > MAX_DOCUMENT:
-                    return self.reply(413, {"code": "DOCUMENT_LIMIT"})
-                if not item.delivered:
-                    result = send_document(self.server.token, uid, stream, size)
-                    if result != "SENT":
-                        return self.reply(502, {"code": result})
-                    item.delivered = True
-                return self.reply(200, {"ok": True})
+            result = self.deliver(uid, key)
         finally:
             self.server.delivery_slot.release()
+        self.reply(*result)
+
+    def deliver(self, uid, key):
+        item, stream = self.server.downloads.open(key, uid)
+        if not stream:
+            return 404, {"code": "EXPIRED"}
+        with stream:
+            size = os.fstat(stream.fileno()).st_size
+            if size > MAX_DOCUMENT:
+                return 413, {"code": "DOCUMENT_LIMIT"}
+            if not item.delivered:
+                result = send_document(self.server.token, uid, stream, size)
+                if result != "SENT":
+                    return 502, {"code": result}
+                item.delivered = True
+            return 200, {"ok": True}
 
     def do_GET(self):
         if not self.valid_host():
@@ -564,17 +587,25 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     job = self.server.exports.start(uid, body, packet)
                 except (ValueError, KeyError, TypeError, RecursionError):
-                    return self.reply(400, {"code": "BAD_INPUT"})
+                    result = 400, {"code": "BAD_INPUT"}
                 except RuntimeError:
-                    return self.reply(503, {"code": "NOT_READY"})
-                handed_off = True
-                return self.reply(202, job)
-            self.render(uid, body, packet)
+                    result = 503, {"code": "NOT_READY"}
+                else:
+                    handed_off = True
+                    result = 202, job
+            else:
+                result = self.render(uid, body, packet)
         except GiftError as exc:
-            self.reply(exc.status, {"code": exc.code})
+            result = exc.status, {"code": exc.code}
         finally:
             if not handed_off:
                 self.server.slot.release()
+        # A client may retry as soon as it sees the final response. At that point
+        # only an accepted background export may still hold the shared slot.
+        if result is None:
+            self.wfile.write(b"0\r\n\r\n")
+        else:
+            self.reply(*result)
 
     def render(self, uid, body, packet=None):
         conn = self.server.upstream()
@@ -584,7 +615,7 @@ class Handler(BaseHTTPRequestHandler):
             request_render(conn, body, packet)
             with conn.getresponse() as response:
                 if response.status != 200:
-                    return self.reply(response.status, response.read(65536))
+                    return response.status, response.read(65536)
                 if not response.chunked or response.getheader("Content-Type") != "video/mp4":
                     raise ValueError
                 key = secrets.token_hex(24)
@@ -618,11 +649,12 @@ class Handler(BaseHTTPRequestHandler):
                     saved.close()
                     self.server.downloads.publish(key, Path(saved.name), uid)
                     saved = None
-                # A truncated upstream response must never appear to be a complete video.
-                self.wfile.write(b"0\r\n\r\n")
+                return None  # The caller sends the terminator after releasing the slot.
         except (OSError, ValueError, http.client.HTTPException):
-            if not started:
-                self.reply(502, {"code": "NOT_READY"})
+            if started:
+                # Close without a terminator. A partial response must not look complete.
+                raise ConnectionAbortedError from None
+            return 502, {"code": "NOT_READY"}
         finally:
             conn.close()
             if saved:

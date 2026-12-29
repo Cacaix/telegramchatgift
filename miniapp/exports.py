@@ -224,20 +224,26 @@ class Exports:
                 job.frames, job.size = frames, size
                 job.status = "verifying" if frames == job.total_frames else "rendering"
 
-        conn = self.gateway.upstream()
-        path = None
+        conn = path = None
         failure = ExportError("NOT_READY")
         try:
-            request_render(conn, body, packet)
+            # Connecting to a missing bridge must not occupy the renderer slot for
+            # the full video timeout. Register the socket before uploading assets.
+            conn = self.gateway.upstream()
+            stream_timeout, conn.timeout = conn.timeout, 5
+            conn.connect()
+            conn.sock.settimeout(stream_timeout)
             with self.lock:
                 if job.status == "cancelling":
                     return
                 job.connection = conn.sock
+            request_render(conn, body, packet)
             with conn.getresponse() as response:
                 if response.status != 200:
                     raise renderer_error(response)
                 if not response.chunked or response.getheader("Content-Type") != "video/mp4":
                     raise ExportError("VIDEO_INVALID")
+                failure = ExportError("VIDEO_INTERRUPTED")
                 with tempfile.NamedTemporaryFile(delete=False) as out:
                     path = Path(out.name)
                     size = copy_video(response, out, self.limit, job.total_frames, progress)
@@ -250,10 +256,11 @@ class Exports:
         except ExportError as exc:
             failure = exc
         except (OSError, ValueError, http.client.HTTPException):
-            if job.frames:
-                failure = ExportError("VIDEO_INTERRUPTED")
+            pass  # The diagnostic depends on whether the server already began a video.
         finally:
-            conn.close()
+            if conn is not None:
+                with suppress(OSError):
+                    conn.close()
             if path:
                 with suppress(OSError):
                     path.unlink(missing_ok=True)

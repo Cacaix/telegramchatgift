@@ -73,6 +73,10 @@ class VideoRenderer(BaseHTTPRequestHandler):
         self.server.signature = self.headers.get(SIGNATURE)
         self.server.authorization = self.headers.get("Authorization")
         mode = self.server.mode
+        if mode == "preparing":
+            self.server.waiting.set()
+            self.server.proceed.wait(4)
+            return
         if mode == "reject":
             self.send_response(422)
             self.end_headers()
@@ -83,6 +87,9 @@ class VideoRenderer(BaseHTTPRequestHandler):
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         try:
+            if mode == "early_disconnect":
+                self.wfile.write(b"8\r\n" + VIDEO[:4])
+                return
             # HTTP chunk boundaries deliberately straddle the MP4 headers.
             for block in (VIDEO[:3], VIDEO[3:17], VIDEO[17:]):
                 self.wfile.write(f"{len(block):x}\r\n".encode() + block + b"\r\n")
@@ -100,6 +107,7 @@ class ExportTests(unittest.TestCase):
         self.api = self.enterContext(serve(ThreadingHTTPServer(("127.0.0.1", 0), VideoRenderer)))
         self.api.mode = "normal"
         self.api.proceed = threading.Event()
+        self.api.waiting = threading.Event()
         self.gateway = self.enterContext(
             serve(
                 Gateway(
@@ -186,8 +194,34 @@ class ExportTests(unittest.TestCase):
         self.request(body=SCENE, expected=202)
         self.wait_for("ready")
 
+    def test_cancel_before_renderer_sends_headers_frees_the_slot(self):
+        self.api.mode = "preparing"
+        job = self.request(body=SCENE, expected=202)
+        self.assertTrue(self.api.waiting.wait(2))
+        self.assertEqual(self.request()["exports"][0]["status"], "preparing")
+        self.request(f"{ROUTE}/{job['id']}/cancel", b"{}")
+        self.wait_for("cancelled")
+        self.assertFalse(self.gateway.slot.locked())
+        self.assertFalse(self.gateway.downloads.items)
+        self.api.mode = "normal"
+        self.request(body=SCENE, expected=202)
+        self.wait_for("ready")
+
+    def test_connection_setup_failure_does_not_block_the_next_job(self):
+        with patch.object(self.gateway, "upstream", side_effect=OSError("unavailable")):
+            self.request(body=SCENE, expected=202)
+            job = self.wait_for("failed")
+            self.assertEqual(job["code"], "NOT_READY")
+            self.assertFalse(self.gateway.slot.locked())
+        self.request(body=SCENE, expected=202)
+        self.wait_for("ready")
+
     def test_no_partial_results_or_private_details_in_history(self):
-        for mode, code in (("truncate", "VIDEO_INTERRUPTED"), ("reject", "LAYOUT_OVERFLOW")):
+        for mode, code in (
+            ("early_disconnect", "VIDEO_INTERRUPTED"),
+            ("truncate", "VIDEO_INTERRUPTED"),
+            ("reject", "LAYOUT_OVERFLOW"),
+        ):
             self.api.mode = mode
             self.request(body=SCENE, expected=202)
             job = self.wait_for("failed")

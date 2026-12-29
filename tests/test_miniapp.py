@@ -16,7 +16,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
 from miniapp.bot import launch, main
-from miniapp.server import Gateway, preview_palette, public_origin, verify_init
+from miniapp.server import Gateway, Handler, preview_palette, public_origin, verify_init
 
 TOKEN = "fixture-only"
 SITE = "https://studio.example.org"
@@ -57,9 +57,11 @@ class Renderer(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(getattr(self.server, "features", b'{"ready":true}'))
             return
-        self.send_response(200)
+        self.send_response(getattr(self.server, "catalog_status", 200))
         self.end_headers()
-        self.wfile.write(b'{"gifts":[{"asset":"star@1","kind":"regular"}]}')
+        self.wfile.write(
+            getattr(self.server, "catalog", b'{"gifts":[{"asset":"star@1","kind":"regular"}]}')
+        )
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -184,6 +186,23 @@ class MiniAppTests(unittest.TestCase):
         imports.preview.return_value = b'{"layers":[]}'
         self.assertEqual(self.request("/app/gifts/" + entry["asset"]).read(), imports.preview.return_value)
         imports.preview.assert_called_once_with("25", entry["asset"], "animation")
+
+    def test_cached_base_catalog_survives_restart_without_caching_user_data(self):
+        path = "/app/catalog"
+        self.api.catalog_status = 503
+        self.assertEqual(self.request(path).status, 502)
+        self.api.catalog_status = 200
+        gifts = self.gateway.gifts()
+        gifts[0]["title"] = "private name"
+        gifts.append({"asset": "private@1", "kind": "regular"})
+        self.api.catalog_status = 503
+        with patch("time.monotonic", return_value=time.monotonic() + 6):
+            data = json.loads(self.request(path).read())
+            self.assertEqual(data["gifts"], [{"asset": "star@1", "kind": "regular"}])
+        self.api.catalog_status = 200
+        self.api.catalog = b'{"gifts":[]}'
+        with patch("time.monotonic", return_value=time.monotonic() + 12):
+            self.assertEqual(json.loads(self.request(path).read())["gifts"], [])
 
     def test_server_prefix_and_catalog_work_without_a_renderer(self):
         index = self.root / "catalog.json"
@@ -327,6 +346,25 @@ class MiniAppTests(unittest.TestCase):
         self.assertIn("attachment", video.getheader("Content-Disposition"))
         with patch("miniapp.server.time.monotonic", return_value=time.monotonic() + 700):
             self.assertEqual(self.request(path, auth=False).status, 404)
+
+    def test_retries_do_not_race_the_previous_response(self):
+        locks_at_reply = []
+        reply = Handler.reply
+
+        def observe(handler, *args, **kwargs):
+            locks_at_reply.append((handler.server.slot.locked(), handler.server.delivery_slot.locked()))
+            return reply(handler, *args, **kwargs)
+
+        with patch.object(Handler, "reply", observe):
+            self.assertEqual(self.request("/app/exports", b"{}").status, 400)
+            self.assertEqual(self.request("/app/render", b"invalid").status, 400)
+            key = Path(self.ready_video()).stem
+            with patch("miniapp.server.send_document", return_value="SENT") as send:
+                for _ in range(2):
+                    body = json.dumps({"key": key}).encode()
+                    self.assertEqual(self.request("/app/send-video", body).status, 200)
+                send.assert_called_once()
+        self.assertEqual(locks_at_reply, [(False, False)] * 4)
 
     def test_no_download_after_truncated_stream_or_api_error(self):
         invalid = self.request("/app/render", b"invalid")

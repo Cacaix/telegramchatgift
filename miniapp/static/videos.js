@@ -1,4 +1,4 @@
-import { $, button, el, icon, saveLink, stamp } from "./ui.js";
+import { $, button, el, icon, preciseTime, saveLink } from "./ui.js";
 import { errorText, request, tg } from "./api.js";
 
 const titles = {
@@ -14,6 +14,8 @@ const active = (job) => ["preparing", "rendering", "verifying", "cancelling"].in
 const size = (job) => (job.bytes / 1048576).toFixed(1).replace(".", ",") + " МБ";
 const percent = (job) => Math.floor((job.frames * 100) / job.totalFrames) + "%";
 const created = (job) => new Date(job.createdAt * 1000).toLocaleTimeString("ru-RU");
+const duration = (job) =>
+  preciseTime(job.status === "ready" ? Math.round((job.totalFrames * 1000) / job.fps) : job.durationMs);
 const problem = (err) =>
   err instanceof TypeError ? "Нет связи со студией. Проверьте подключение." : err.message;
 const post = (body) => ({
@@ -119,7 +121,7 @@ function videoActions(blob, url, link, expiresIn) {
   return actions;
 }
 
-export function createVideoPanel({ modal, dismiss, more, getScene, onKeyboard }) {
+export function createVideoPanel({ modal, dismiss, more, getScene, correction, onKeyboard }) {
   const content = $("#content"),
     create = $("#export");
   let jobs = [],
@@ -168,7 +170,7 @@ export function createVideoPanel({ modal, dismiss, more, getScene, onKeyboard })
         job.status === "rendering"
           ? percent(job)
           : job.status === "ready"
-            ? stamp(job.durationMs) + " · " + size(job)
+            ? duration(job) + " · " + size(job)
             : created(job);
       const view = $("#viewVideo");
       view.replaceChildren(
@@ -227,10 +229,13 @@ export function createVideoPanel({ modal, dismiss, more, getScene, onKeyboard })
     timer = setTimeout(refresh, delay);
   }
 
-  function retry(message, action, label) {
+  function retry(message, action, label, fix) {
+    const buttons = [];
+    if (fix) buttons.push(fix);
+    buttons.push(button(label, fix ? "secondary" : "primary", action));
     content.replaceChildren(
       el("p", "error", message),
-      button(label, "primary", action),
+      ...buttons,
       button("К сценарию", "secondary", dismiss),
     );
   }
@@ -256,7 +261,7 @@ export function createVideoPanel({ modal, dismiss, more, getScene, onKeyboard })
       video.preload = "auto";
       content.replaceChildren(
         video,
-        el("p", "hint", "MP4 · 720 × 1600 · " + stamp(job.durationMs) + " · " + size(job)),
+        el("p", "hint", "MP4 · 720 × 1600 · " + duration(job) + " · " + size(job)),
         videoActions(
           blob,
           resultUrl,
@@ -321,6 +326,7 @@ export function createVideoPanel({ modal, dismiss, more, getScene, onKeyboard })
         errorText[item.code] || "Не удалось создать видео. Проверьте сцену и попробуйте ещё раз.",
         submit,
         "Создать из текущей сцены",
+        correction(item),
       );
     }
     watcher = update;
@@ -354,7 +360,7 @@ export function createVideoPanel({ modal, dismiss, more, getScene, onKeyboard })
           );
           list.insertBefore(row, list.children[i] || null);
         }
-        row.querySelector(".stack > span").textContent = titles[job.status] + " · " + stamp(job.durationMs);
+        row.querySelector(".stack > span").textContent = titles[job.status] + " · " + duration(job);
         const description = active(job) ? percent(job) : job.status === "ready" ? size(job) : "";
         row.querySelector("small").textContent = [created(job), description].filter(Boolean).join(" · ");
         row.onclick = () => open(job, history);

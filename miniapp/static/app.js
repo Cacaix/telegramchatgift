@@ -1240,6 +1240,21 @@ const videos = createVideoPanel({
       throw new Error(errorText.ASSET_MISSING);
     return draft;
   },
+  correction(job) {
+    // The author may have changed drafts since starting the export. Resolve
+    // references against the current scene and never replace it with an old one.
+    const index = draft.events.findIndex((e) => e.id === job.eventId);
+    if (index >= 0)
+      return button(
+        "Проверить событие " + (index + 1) + " · " + preciseTime(draft.events[index].atMs),
+        "primary",
+        () => editEvent(index),
+        "edit",
+      );
+    if (["DRAFT_UNDERSAMPLED", "KEY_UNAVAILABLE", "DRAFT_MISMATCH", "IME_UNAVAILABLE"].includes(job.code))
+      return button("Настройки клавиатуры", "primary", chooseTyping, "keyboard");
+    return null;
+  },
   onKeyboard(available) {
     if (available === liveAvailable) return;
     liveAvailable = available;
