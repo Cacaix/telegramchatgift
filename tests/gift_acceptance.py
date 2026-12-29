@@ -58,17 +58,8 @@ class GiftAcceptance(unittest.TestCase):
         doc["events"][1]["asset"] = "not-in-the-catalog@99"
         self.assertEqual(json.loads(self.call(doc, 400))["code"], "ASSET_MISSING")
 
-    def test_status_ribbon_is_per_event_even_when_the_gift_is_reused(self):
-        doc = example("gift-actions")
-        doc["output"].update(device="original", fps=24, durationMs=3900)
-        sale = next(e for e in doc["events"] if e.get("giftAction") == "sale")
-        # Identical artwork on a blue backdrop. The middle gift has no action or price.
-        neutral = {k: v for k, v in sale.items() if k not in ("giftAction", "priceStars")}
-        doc["events"] = [
-            dict(sale, atMs=100),
-            dict(neutral, id="ordinary", senderId="mira", atMs=1400),
-            dict(neutral, id="burned", atMs=2700, giftAction="burned"),
-        ]
+    def color_counts(self, doc, x, y, matches):
+        # The three 1.3-second events are sampled after the insertion animation.
         video = self.call(doc)
         result = sp.run(
             [
@@ -78,7 +69,7 @@ class GiftAcceptance(unittest.TestCase):
                 "-i",
                 "pipe:0",
                 "-vf",
-                r"select=eq(n\,27)+eq(n\,58)+eq(n\,89),crop=104:104:482:844",
+                rf"select=eq(n\,27)+eq(n\,58)+eq(n\,89),crop=104:104:{x}:{y}",
                 "-vsync",
                 "0",
                 "-pix_fmt",
@@ -94,15 +85,48 @@ class GiftAcceptance(unittest.TestCase):
         ).stdout
         stride = 104 * 104 * 3
         self.assertEqual(len(result), 3 * stride)
-        red = []
+        totals = []
         for i in range(3):
             frame = result[i * stride : (i + 1) * stride]
-            red.append(
-                sum(
-                    r > 160 and r - g > 90 and r - b > 70
-                    for r, g, b in zip(frame[::3], frame[1::3], frame[2::3], strict=True)
-                )
+            totals.append(
+                sum(matches(r, g, b) for r, g, b in zip(frame[::3], frame[1::3], frame[2::3], strict=True))
             )
+        return totals
+
+    def test_anonymous_collectible_hides_the_caption_avatar(self):
+        doc = example("gift-actions")
+        doc["output"].update(device="original", fps=24, durationMs=3900)
+        doc["events"] = [
+            dict(
+                id=f"card{i}",
+                kind="gift",
+                senderId="mira",
+                atMs=100 + 1300 * i,
+                chatTime="19:00",
+                asset="precious-peach-bumblebee@1",
+                caption="Сюрприз!",
+                giftAction=action,
+            )
+            for i, action in enumerate(("auto", "anonymous", "auto"))
+        ]
+        # Mira's pink initial appears beside a caption on the blue card only when named.
+        pink = self.color_counts(doc, 224, 1232, lambda r, g, b: r > 165 and r - g > 58 and b > 90)
+        self.assertGreater(pink[0], 780, pink)
+        self.assertLess(pink[1], 380, pink)
+        self.assertGreater(pink[2], 780, pink)
+
+    def test_status_ribbon_is_per_event_even_when_the_gift_is_reused(self):
+        doc = example("gift-actions")
+        doc["output"].update(device="original", fps=24, durationMs=3900)
+        sale = next(e for e in doc["events"] if e.get("giftAction") == "sale")
+        # Identical artwork on a blue backdrop. The middle gift has no action or price.
+        neutral = {k: v for k, v in sale.items() if k not in ("giftAction", "priceStars")}
+        doc["events"] = [
+            dict(sale, atMs=100),
+            dict(neutral, id="ordinary", senderId="mira", atMs=1400),
+            dict(neutral, id="burned", atMs=2700, giftAction="burned"),
+        ]
+        red = self.color_counts(doc, 482, 844, lambda r, g, b: r > 160 and r - g > 90 and r - b > 70)
         # A few red confetti particles can cross the ribbon in an ordinary scene.
         self.assertGreater(red[0], 1500, red)
         self.assertLess(red[1], 700, red)

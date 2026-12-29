@@ -412,10 +412,12 @@ public class NativeRenderTest {
         // Substitute only the template. User text may itself contain braces or dollar signs.
         var notice = new SpannableStringBuilder();
         var display = row.display();
-        Matcher matcher = NOTICE_TOKEN.matcher(display.notice());
+        // Keep the last two words of the transfer notice together, as in the mobile client.
+        String template = display.notice().replace("коллекционный подарок", "коллекционный\u00a0подарок");
+        Matcher matcher = NOTICE_TOKEN.matcher(template);
         int offset = 0;
         while (matcher.find()) {
-            notice.append(display.notice(), offset, matcher.start());
+            notice.append(template, offset, matcher.start());
             int start = notice.length();
             notice.append(switch (matcher.group(1)) {
                 case "sender" -> row.outgoing() ? plan.selfName : plan.otherName;
@@ -430,7 +432,7 @@ public class NativeRenderTest {
                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             offset = matcher.end();
         }
-        notice.append(display.notice(), offset, display.notice().length());
+        notice.append(template, offset, template.length());
         // Apply the body font before the bold values, even when the cell's default paint is bold.
         notice.setSpan(new TypefaceSpan(Typeface.DEFAULT), 0, notice.length(),
                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | (1 << Spanned.SPAN_PRIORITY_SHIFT));
@@ -496,6 +498,8 @@ public class NativeRenderTest {
             }
             gift.attributes.add(backdrop);
             var action = new TLRPC.TL_messageActionStarGiftUnique();
+            // Telegram draws the sender avatar next to the caption independently of the heading.
+            action.name_hidden = row != null && row.display().anonymous();
             if (caption != null) {
                 action.flags |= 1 << 18;
                 action.message = caption;

@@ -24,13 +24,15 @@ import org.telegram.ui.Components.RLottieNative;
 final class StudioPlan {
     record Row(String id, int localId, long at, int firstFrame, boolean outgoing,
                int date, String text, String asset, String caption, long typingFrom, GiftDisplay display) {}
-    record GiftDisplay(String notice, String price, String channel, String title, String ribbon, boolean celebrate) {
+    record GiftDisplay(String notice, String price, String channel, String title, String ribbon,
+                       boolean celebrate, boolean anonymous) {
         static GiftDisplay read(JSONObject event) throws Exception {
             if (!event.has("asset")) return null;
             JSONObject spec = event.getJSONObject("giftDisplay");
             return new GiftDisplay(spec.getString("notice"), spec.getString("price"),
                 event.optString("channel", "").trim(), spec.getString("title"),
-                spec.getString("ribbon"), spec.getBoolean("celebrate"));
+                spec.getString("ribbon"), spec.getBoolean("celebrate"),
+                "anonymous".equals(event.optString("giftAction")));
         }
     }
     record Draft(long at, String text, int pressFrame) {}
