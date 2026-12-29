@@ -20,7 +20,7 @@ from .test_miniapp import SITE, TOKEN, serve, signed
 
 
 class MiniAppLive(unittest.TestCase):
-    def request(self, path, body=None, authorize=True):
+    def request(self, path, body=None, authorize=True, status=200):
         link = http.client.HTTPConnection("127.0.0.1", self.gateway.server_port, timeout=180)
         self.addCleanup(link.close)
         headers = {"Host": urlsplit(SITE).netloc}
@@ -31,8 +31,74 @@ class MiniAppLive(unittest.TestCase):
         link.request("POST" if body else "GET", path, body, headers)
         response = link.getresponse()
         self.addCleanup(response.close)
-        self.assertEqual(response.status, 200)
+        self.assertEqual(response.status, status)
         return response
+
+    def test_return_to_background_export(self):
+        self.gateway = self.enterContext(
+            serve(
+                Gateway(
+                    ("127.0.0.1", 0),
+                    os.getenv("STUDIO_TEST_API", "http://127.0.0.1:8080"),
+                    os.getenv("STUDIO_GIFT_DIR", ".studio/gifts"),
+                    TOKEN,
+                    SITE,
+                    [25],
+                )
+            )
+        )
+        features = json.loads(self.request("/app/features").read())
+        name = "live" if features["liveKeyboard"] else "minimal"
+        scene = json.loads(Path(f"docs/examples/{name}.scene.json").read_bytes())
+        scene["output"]["fps"] = 24
+        route = "/app/exports"
+        start = self.request(route, json.dumps(scene).encode(), status=202)
+        job_id = json.loads(start.read())["id"]
+        start.close()
+        try:
+            deadline = time.monotonic() + 180
+            previous = 0
+            while time.monotonic() < deadline:
+                # Each visit uses a new HTTP connection and a fresh launch signature.
+                with self.request(route) as current:
+                    job = json.loads(current.read())["exports"][0]
+                self.assertEqual(job["id"], job_id)
+                self.assertGreaterEqual(job["frames"], previous)
+                previous = job["frames"]
+                if job["status"] == "ready":
+                    break
+                self.assertIn(job["status"], ("preparing", "rendering", "verifying"), job.get("code"))
+                self.assertNotIn("downloadUrl", job)
+                time.sleep(0.35)
+            else:
+                self.fail("Background export timed out")
+            data = self.request(urlsplit(job["downloadUrl"]).path, authorize=False).read()
+            self.assertEqual(len(data), job["bytes"])
+            self.assertEqual(job["frames"], job["totalFrames"])
+            decoded = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-count_frames",
+                    "-select_streams",
+                    "v",
+                    "-show_entries",
+                    "stream=nb_read_frames",
+                    "-of",
+                    "csv=p=0",
+                    "pipe:0",
+                ],
+                input=data,
+                capture_output=True,
+                timeout=90,
+                check=True,
+            )
+            self.assertEqual(int(decoded.stdout), job["frames"])
+            self.assertEqual(job["frames"], scene["output"]["durationMs"] * 24 // 1000)
+        finally:
+            for item in self.gateway.downloads.items.values():
+                item.path.unlink(missing_ok=True)
 
     def test_telegram_preview_and_verified_download(self):
         self.gateway = self.enterContext(

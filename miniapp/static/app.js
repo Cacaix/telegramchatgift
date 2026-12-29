@@ -1,81 +1,8 @@
-"use strict";
-
-const $ = (selector) => document.querySelector(selector);
-const tg = window.Telegram?.WebApp;
-const glyphs = {
-  keyboard:
-    "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8",
-  camera: "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
-  plane: "M21 3 2 11l7 3 3 7 9-18z M9 14 21 3",
-  undo: "M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-2",
-  redo: "m15 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12h2",
-  video: "M5 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm12 5 5-3v10l-5-3",
-  gift: "M3 8h18v4H3zm2 4v9h14v-9M12 8v13M12 8C1 8 5-4 12 8Zm0 0c11 0 7-12 0 0Z",
-  check: "m5 12 4 4L19 6",
-  double: "m1 12 5 5 10-10m-5 9 2 2L23 7",
-  cloud: "M8 18H6a5 5 0 0 1-.7-9.9 7 7 0 0 1 13.4 1.5A4.2 4.2 0 0 1 19 18h-1m-9-4 2.5 2.5L16 12",
-  play: "M6 4a1 1 0 0 1 1.55-.83l12.1 8a1 1 0 0 1 0 1.66l-12.1 8A1 1 0 0 1 6 20z",
-  pause: "M6 4h4v16H6zM14 4h4v16h-4z",
-  expand: "M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5",
-  shrink: "M9 4v5H4m11-5v5h5M4 15h5v5m6 0v-5h5",
-  plus: "M5 12h14M12 5v14",
-  close: "M6 6l12 12M6 18 18 6",
-  up: "m6 14 6-6 6 6",
-  down: "m6 10 6 6 6-6",
-  right: "m9 6 6 6-6 6",
-  back: "M20 12H4m7-7-7 7 7 7",
-  edit: "m14 5 5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z",
-  settings:
-    "M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z",
-  list: "M4 6h.1M4 12h.1M4 18h.1M9 6h12M9 12h12M9 18h12",
-  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-  grip: "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01",
-  download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
-  upload: "M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5",
-  file: "M6 3h8l5 5v13H5V3zm8 0v6h5M9 14h6m-3-3v6",
-};
-function icon(name, size = 20) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  const path = document.createElementNS(ns, "path");
-  const props = {
-    width: size,
-    height: size,
-    viewBox: "0 0 24 24",
-    "aria-hidden": true,
-    fill: ["play", "pause"].includes(name) ? "currentColor" : "none",
-    stroke: "currentColor",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-    "stroke-width": name === "more" ? 3.6 : name === "grip" ? 3 : 1.85,
-  };
-  for (const [k, v] of Object.entries(props)) svg.setAttribute(k, v);
-  path.setAttribute("d", glyphs[name]);
-  svg.append(path);
-  return svg;
-}
-function el(tag, cls, ...children) {
-  const n = document.createElement(tag);
-  if (cls) n.className = cls;
-  n.append(...children);
-  return n;
-}
-function button(label, cls, fn, glyph, iconOnly = false) {
-  const b = el("button", cls);
-  b.type = "button";
-  if (glyph) b.append(icon(glyph, 18));
-  if (iconOnly) {
-    b.title = label;
-    b.setAttribute("aria-label", label);
-  } else b.append(label);
-  b.onclick = fn;
-  return b;
-}
+import { $, button, el, icon, saveLink, stamp } from "./ui.js";
+import { errorText, request, tg } from "./api.js";
+import { createVideoPanel } from "./videos.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
-const pad = (num) => String(num).padStart(2, "0");
-const stamp = (ms) => pad(Math.floor(ms / 60000)) + ":" + pad(Math.floor(ms / 1000) % 60);
 const prettyDate = (s) =>
   new Date(s + "T12:00:00").toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
 const titles = {
@@ -101,7 +28,6 @@ const giftInfo = (g) =>
 const sheet = $("#sheet"),
   content = $("#content"),
   main = $("main");
-const auth = tg?.initData ? { Authorization: "tma " + tg.initData } : {};
 let telegramGifts = false;
 let liveAvailable = false;
 let previewDrafts = [];
@@ -114,44 +40,9 @@ let draft,
 let clock = 0,
   playing = false,
   animationId,
-  generation = 0,
-  renderController,
-  resultUrl,
   goBack;
 const sources = new Map(),
   instances = new Map();
-const errorText = {
-  IME_UNAVAILABLE: "На этом рендерере нет FlorisBoard. Выключите клавиатуру и повторите попытку.",
-  KEY_UNAVAILABLE: "Используйте русские или английские буквы, цифры и знаки .,?!:;- без двойных пробелов.",
-  DRAFT_UNDERSAMPLED: "Недостаточно времени на нажатия. Увеличьте паузу перед отправкой.",
-  GIFT_REFERENCE: "Проверьте ссылку t.me/nft/… или укажите числовой ID подарка.",
-  GIFT_NOT_FOUND: "Telegram не нашёл этот подарок. Проверьте ссылку или номер.",
-  GIFT_UNSUPPORTED: "Формат этого подарка пока не поддерживается.",
-  GIFT_BUSY: "Telegram занят. Подождите пару секунд и повторите запрос.",
-  GIFT_LIMIT: "В одной сцене можно использовать до восьми разных подарков из Telegram.",
-  TELEGRAM_UNAVAILABLE: "Нет ответа от Telegram. Повторите попытку позже.",
-  OPEN_IN_TELEGRAM: "Откройте студию заново через меню бота в Telegram.",
-  ACCESS_DENIED: "Этот аккаунт не имеет доступа к студии.",
-  WORKER_BUSY: "Сейчас создаётся другое видео. Повторите через несколько секунд.",
-  NOT_READY: "Рендерер временно недоступен. Черновик останется на устройстве. Повторите попытку позже.",
-  WARMING_UP: "Рендерер ещё запускается. Попробуйте через несколько секунд.",
-  LAYOUT_OVERFLOW: "Сообщение не помещается на экране. Сократите текст.",
-  ASSET_MISSING: "Одного из подарков больше нет в каталоге. Выберите другой.",
-  INVALID_ORIGIN: "Адрес не совпадает с настройками студии.",
-  EXPIRED: "Срок ссылки истёк. Создайте видео заново.",
-  DELIVERY_BUSY: "Бот отправляет другой файл. Попробуйте через несколько секунд.",
-  DELIVERY_FAILED: "Не удалось подтвердить отправку. Проверьте чат с ботом или скачайте в браузере.",
-  BOT_CHAT_UNAVAILABLE: "Откройте личный чат с ботом, нажмите «Старт» и повторите отправку.",
-  DOCUMENT_LIMIT: "Этот файл слишком большой для бота. Скачайте его в браузере.",
-};
-async function request(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { ...auth, ...options.headers } });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(errorText[err.code] || err.message || "Ошибка сервера. Попробуйте ещё раз.");
-  }
-  return response;
-}
 function toast(text) {
   clearTimeout(toastTimer);
   $("#toast").textContent = text;
@@ -442,7 +333,9 @@ function validate(s) {
     s.participants.length !== 2 ||
     !Array.isArray(s.events)
   )
-    throw new Error("Выберите сцену scene.v1 с двумя участниками, private-demo и клавиатурой off или live.");
+    throw new Error(
+      "Выберите сцену scene.v1 с двумя участниками, private-demo и клавиатурой off или live.",
+    );
   const validId = (id) => typeof id === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(id);
   const names = new Set(s.participants.map((p) => p.id));
   if (
@@ -465,7 +358,8 @@ function validate(s) {
       throw new Error("Выберите фото заново.");
   }
   if (
-    new Set(s.events.map((e) => e.asset).filter((a) => typeof a === "string" && a.startsWith("tg-"))).size > 8
+    new Set(s.events.map((e) => e.asset).filter((a) => typeof a === "string" && a.startsWith("tg-"))).size >
+    8
   )
     throw new Error(errorText.GIFT_LIMIT);
   if (!s.chatDate) s.chatDate = "2025-12-25";
@@ -599,7 +493,6 @@ function draw() {
   drawKeyboard();
   $("#undo").disabled = !undo.length;
   $("#redo").disabled = !redo.length;
-  $("#export").disabled = false;
   const [peer] = people();
   $("#people").replaceChildren(
     ...people().map((p) => {
@@ -784,7 +677,8 @@ function drawConfetti(ms, count) {
         const angle = random() * Math.PI * 2;
         const travel = -12 + (v * (1 - Math.exp(-1.35 * t))) / 1.35;
         const x =
-          (falling ? random() * width : side === 1 ? travel : width - travel) + 18 * Math.sin(t * 5 + angle);
+          (falling ? random() * width : side === 1 ? travel : width - travel) +
+          18 * Math.sin(t * 5 + angle);
         const y = falling
           ? -random() * 520 + 160 * t + 410 * t * t
           : 40 + random() * 785 - (420 + random() * 470) * t + 650 * t * t;
@@ -872,6 +766,7 @@ function backState() {
   else tg.BackButton.hide();
 }
 function modal(title, back) {
+  videos.release();
   stop();
   $("#modalTitle").textContent = title;
   $("#back").hidden = !back;
@@ -882,11 +777,7 @@ function modal(title, back) {
   backState();
 }
 function dismiss() {
-  generation++;
-  if (renderController) renderController.abort();
-  renderController = null;
-  if (resultUrl) URL.revokeObjectURL(resultUrl);
-  resultUrl = null;
+  videos.release();
   if (sheet.open) sheet.close();
   content.replaceChildren();
   goBack = null;
@@ -1231,109 +1122,10 @@ function picker(select = (ref) => editEvent(-1, ref), cancel) {
   content.append(tabs, grid, el("p", "hint", "Подарки появятся только в ролике. Stars не списываются."));
   list("all");
 }
-function saveLink(url, name) {
-  const a = el("a");
-  a.href = url;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-}
-function videoActions(blob, url, link) {
-  const actions = el("div", "video-actions");
-  const filename = "chat.mp4";
-  const local = () => saveLink(url, filename);
-  const download = button("Скачать MP4", "primary", local, "download");
-  actions.append(download);
-  if (!link) return actions;
-
-  const hint = el("p", "hint", "Ссылка на скачивание действует до 10 минут.");
-  hint.setAttribute("role", "status");
-  const browser = el("a", "browser-download", "Скачать в браузере");
-  browser.href = link;
-  browser.target = "_blank";
-  browser.rel = "noopener noreferrer";
-  browser.onclick = (event) => {
-    if (!tg?.openLink) return;
-    try {
-      tg.openLink(link);
-      event.preventDefault();
-    } catch {
-      // The HTTPS anchor still works if the Telegram bridge is unavailable.
-    }
-  };
-  download.onclick = () => {
-    if (!tg?.isVersionAtLeast?.("8.0") || typeof tg.downloadFile !== "function") {
-      browser.click();
-      return;
-    }
-    hint.textContent = "Если загрузка не началась, скачайте видео в браузере.";
-    try {
-      tg.downloadFile({ url: link, file_name: filename }, (accepted) => {
-        hint.textContent = accepted
-          ? "Проверьте загрузки Telegram. Если файла нет, скачайте его в браузере."
-          : "Загрузка не началась. Можно повторить попытку или скачать в браузере.";
-      });
-    } catch {
-      browser.click();
-    }
-  };
-
-  const key = link.match(/\/downloads\/([a-f0-9]{48})\.mp4$/)?.[1];
-  if (key && blob.size <= 50_000_000) {
-    const send = button(
-      "Получить в чате с ботом",
-      "secondary",
-      async () => {
-        send.disabled = true;
-        send.replaceChildren(el("span", "spin"), "Отправляем файл…");
-        try {
-          await request("./app/send-video", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key }),
-          });
-          send.replaceChildren(icon("check", 18), "Файл отправлен в чат");
-          hint.textContent = "Откройте личный чат с ботом, чтобы сохранить MP4.";
-        } catch (err) {
-          send.disabled = false;
-          send.replaceChildren(icon("plane", 18), "Получить в чате с ботом");
-          hint.textContent = err instanceof TypeError ? errorText.DELIVERY_FAILED : err.message;
-        }
-      },
-      "plane",
-    );
-    actions.append(send);
-  }
-  const links = el("div", "save-options", browser);
-  // The device share sheet can save the already received video even after the URL expires.
-  if (navigator.share && navigator.canShare && typeof File === "function") {
-    const data = { files: [new File([blob], filename, { type: blob.type })] };
-    let supported = false;
-    try {
-      supported = navigator.canShare(data);
-    } catch {
-      // Some embedded browsers expose sharing but disallow file checks.
-    }
-    if (supported) {
-      links.append(
-        button("Поделиться", "", async () => {
-          try {
-            await navigator.share(data);
-          } catch (err) {
-            if (err.name !== "AbortError")
-              hint.textContent = "Не удалось открыть меню. Скачайте видео в браузере.";
-          }
-        }),
-      );
-    }
-  }
-  actions.append(links, hint);
-  return actions;
-}
 function more() {
   modal("Действия со сценой");
   content.append(
+    button("Недавние видео", "list-action", videos.history, "video"),
     button("Загрузить JSON", "list-action", () => $("#import").click(), "upload"),
     button(
       "Сохранить JSON",
@@ -1382,82 +1174,22 @@ function more() {
     button("Открыть пример", "list-action", () => commit(example()), "undo"),
   );
 }
-async function renderVideo() {
-  if (draft.events.some((e) => e.kind === "gift" && !gifts.has(e.asset))) {
-    toast(errorText.ASSET_MISSING);
-    return;
-  }
-  modal("Создание видео");
-  const current = ++generation;
-  const controller = (renderController = new AbortController());
-  const status = el("strong", "", "Готовим сцену…"),
-    detail = el("p", "hint", "Не закрывайте студию до конца рендера.");
-  content.append(
-    el("div", "rendering", el("span", "spin"), status, detail),
-    button("Отменить", "secondary", dismiss),
-  );
-  try {
-    const response = await request("./app/render", {
-      method: "POST",
-      body: JSON.stringify(draft),
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json" },
-    });
-    if (response.headers.get("content-type") !== "video/mp4") throw new Error("Сервер не вернул видео.");
-    const link = response.headers.get("X-Download-URL");
-    const reader = response.body.getReader(),
-      chunks = [];
-    let bytes = 0;
-    status.textContent = "Создаём видео…";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.length;
-      chunks.push(value);
-      detail.textContent = "Получено " + (bytes / 1048576).toFixed(1).replace(".", ",") + " МБ";
-    }
-    if (generation !== current) return;
-    if (!bytes) throw new Error("Пришёл пустой ответ. Повторите попытку.");
-    renderController = null;
-    const blob = new Blob(chunks, { type: "video/mp4" });
-    resultUrl = URL.createObjectURL(blob);
-    const video = el("video", "result");
-    video.controls = true;
-    video.playsInline = true;
-    video.src = resultUrl;
-    video.preload = "auto";
-    $("#modalTitle").textContent = "Видео готово";
-    content.replaceChildren(
-      video,
-      el(
-        "p",
-        "hint",
-        "MP4 · 720 × 1600 · " +
-          stamp(draft.output.durationMs) +
-          " · " +
-          (bytes / 1048576).toFixed(1).replace(".", ",") +
-          " МБ",
-      ),
-      videoActions(blob, resultUrl, link),
-    );
-    tg?.HapticFeedback?.notificationOccurred("success");
-  } catch (err) {
-    if (controller.signal.aborted || generation !== current) return;
-    renderController = null;
-    $("#modalTitle").textContent = "Видео не создано";
-    content.replaceChildren(
-      el(
-        "p",
-        "error",
-        err instanceof TypeError
-          ? "Передача прервалась. Проверьте соединение и повторите попытку."
-          : err.message,
-      ),
-      button("Повторить", "primary", renderVideo),
-      button("К сценарию", "secondary", dismiss),
-    );
-  }
-}
+const videos = createVideoPanel({
+  modal,
+  dismiss,
+  more,
+  getScene() {
+    if (draft.events.some((e) => e.kind === "gift" && !gifts.has(e.asset)))
+      throw new Error(errorText.ASSET_MISSING);
+    return draft;
+  },
+  onKeyboard(available) {
+    if (available === liveAvailable) return;
+    liveAvailable = available;
+    drawKeyboard();
+    seek(clock);
+  },
+});
 function tab(preview) {
   main.classList.toggle("show-preview", preview);
   $("#editTab").setAttribute("aria-pressed", !preview);
@@ -1505,7 +1237,6 @@ $("#seek").oninput = (e) => {
   seek(Number(e.target.value));
 };
 $("#zoom").onclick = $("#mobileZoom").onclick = zoom;
-$("#export").onclick = renderVideo;
 $("#import").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
@@ -1564,13 +1295,7 @@ async function start() {
     $("#saved").replaceChildren(icon("cloud", 18), "Черновик");
     draw();
     shelf();
-    request("./app/features")
-      .then((response) => response.json())
-      .then((features) => {
-        liveAvailable = features.liveKeyboard === true;
-        drawKeyboard();
-      })
-      .catch(() => {});
+    videos.start();
     if (!gifts.size) $("#addGift").title = "Каталог пуст";
   } catch (err) {
     $("#startup").hidden = false;

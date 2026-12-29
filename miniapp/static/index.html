@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="./style.css" />
     <!-- telegram-sdk -->
     <script defer src="./player.js"></script>
-    <script defer src="./app.js"></script>
+    <script type="module" src="./app.js"></script>
   </head>
   <body>
     <header class="top">
@@ -55,6 +55,14 @@
             aria-label="Действия со сценой"
             title="Действия со сценой"
           ></button>
+        </div>
+        <div id="rendererNotice" class="notice warning" hidden>
+          <span id="rendererState" role="status"></span>
+          <button id="checkRenderer">Проверить</button>
+        </div>
+        <div id="videoNotice" class="notice" hidden>
+          <button id="viewVideo"></button>
+          <button id="hideVideo" class="ico" data-icon="close" aria-label="Скрыть уведомление"></button>
         </div>
         <div id="people"></div>
         <button

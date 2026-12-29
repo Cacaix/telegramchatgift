@@ -24,6 +24,9 @@ STATIC = Path(__file__).parent / "static"
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/api.js": ("api.js", "text/javascript; charset=utf-8"),
+    "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+    "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/player.js": ("player.js", "text/javascript; charset=utf-8"),
     "/wallpaper.svg": ("wallpaper.svg", "image/svg+xml"),
@@ -447,7 +450,9 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 data,
                 mime,
-                "no-cache" if path in ("/", "/app.js", "/style.css") else "public, max-age=86400",
+                "no-cache"
+                if path == "/" or path.endswith((".js", ".css")) and path != "/player.js"
+                else "public, max-age=86400",
             )
         match = DOWNLOAD.fullmatch(path)
         if match:
