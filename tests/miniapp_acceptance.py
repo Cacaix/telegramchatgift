@@ -9,6 +9,7 @@ import os
 import subprocess
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -97,12 +98,27 @@ class MiniAppLive(unittest.TestCase):
             self.assertEqual(int(decoded.stdout), job["frames"])
             self.assertEqual(job["frames"], scene["output"]["durationMs"] * 24 // 1000)
             if name == "live-gift":
-                self.check_scrolled_header(data)
+                self.check_scrolled_header(data, 24)
         finally:
             for item in self.gateway.downloads.items.values():
                 item.path.unlink(missing_ok=True)
 
-    def check_scrolled_header(self, video):
+    def test_scrolled_header_during_typing_at_30_fps(self):
+        # Floats can reappear for a single frame when the IME changes the layout.
+        # Test both clocks. At 30 fps this used to happen at frames 101–103, 123–124 and 127.
+        url = urlsplit(os.getenv("STUDIO_TEST_API", "http://127.0.0.1:8080"))
+        with closing(http.client.HTTPConnection(url.hostname, url.port, timeout=180)) as link:
+            link.request("GET", "/readyz")
+            if not json.loads(link.getresponse().read()).get("liveKeyboard"):
+                self.skipTest("FlorisBoard is not installed")
+        with closing(http.client.HTTPConnection(url.hostname, url.port, timeout=180)) as link:
+            scene = Path("docs/examples/live-gift.scene.json").read_bytes()
+            link.request("POST", "/v1/render", scene, {"Content-Type": "application/json"})
+            with link.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.check_scrolled_header(response.read(), 30)
+
+    def check_scrolled_header(self, video, fps):
         # With the IME open, a gift pushes the date past the header while the first
         # text is still visible. The final message then scrolls that first row away.
         width, height = 720, 256
@@ -114,7 +130,7 @@ class MiniAppLive(unittest.TestCase):
                 "-i",
                 "pipe:0",
                 "-vf",
-                "select='eq(n,96)+eq(n,192)',crop=720:256:0:0",
+                "crop=720:256:0:0",
                 "-vsync",
                 "0",
                 "-pix_fmt",
@@ -128,13 +144,20 @@ class MiniAppLive(unittest.TestCase):
             timeout=90,
             check=True,
         ).stdout
-        self.assertEqual(len(raw), 2 * width * height)
-        first = Image.frombytes("L", (width, height), raw[: width * height])
-        last = Image.frombytes("L", (width, height), raw[width * height :])
-        # Count bright lettering, with headroom for animated confetti and H.264 variation.
-        self.assertGreater(sum(first.crop((45, 205, 520, 240)).histogram()[175:]), 2000)
-        self.assertLess(sum(first.crop((255, 182, 460, 200)).histogram()[180:]), 500)
-        self.assertLess(sum(last.crop((265, 45, 455, 56)).histogram()[52:]), 80)
+        stride = width * height
+        self.assertEqual(len(raw), 9 * fps * stride)
+        # Count bright lettering between the two native insertion transitions.
+        # Allow isolated confetti and codec noise in the otherwise empty strip.
+        for n in range((3350 * fps + 999) // 1000, 9 * fps):
+            frame = Image.frombytes("L", (width, height), raw[n * stride : (n + 1) * stride])
+            if n * 1000 < 6500 * fps:
+                text = sum(frame.crop((45, 205, 520, 240)).histogram()[175:])
+                floating_date = sum(frame.crop((255, 182, 460, 200)).histogram()[180:])
+                self.assertGreater(text, 2000, f"Hidden first message at frame {n}")
+                self.assertLess(floating_date, 500, f"Overlapping date at frame {n}")
+            if n >= 7 * fps:
+                header = sum(frame.crop((265, 45, 455, 56)).histogram()[52:])
+                self.assertLess(header, 80, f"Message behind the header at frame {n}")
 
     def test_telegram_preview_and_verified_download(self):
         self.gateway = self.enterContext(

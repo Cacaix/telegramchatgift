@@ -59,7 +59,6 @@ final class ChatActivityCapture {
     private final RecyclerListView list;
     private final ChatActivityEnterView composer;
     private final FireworksOverlay fireworks;
-    private final ChatActionCell floatingDate;
     private final Rect conversation = new Rect();
     private final KeyboardLayerInput keyboard;
     private final LiveKeyboardInput live;
@@ -168,7 +167,12 @@ final class ChatActivityCapture {
             throw new IllegalStateException("Missing attached Telegram chat");
         chat.openedInstantly();
         fireworks = findFireworks();
-        floatingDate = findFloatingDate();
+        // The real inline separator scrolls with the conversation. The duplicate
+        // sticky cell can regain alpha inside ChatActivity.drawChild, including
+        // during IME relayout. Keep its measurements but never paint that overlay.
+        ChatActionCell floatingDate = findFloatingDate();
+        floatingDate.setVisibility(View.INVISIBLE);
+        floatingDate.setClipBounds(new Rect());
         list = chat.getChatListView();
         if (!(list.getAdapter() instanceof ChatActivity.ChatActivityAdapter))
             throw new IllegalStateException("Wrong chat adapter");
@@ -257,9 +261,6 @@ final class ChatActivityCapture {
         composer.getLocationInWindow(coordinates);
         conversation.set(0, origin[1] + top - listY, list.getWidth(), coordinates[1] - listY);
         list.setClipBounds(conversation);
-        // There is no manual scrolling in a capture. Keep the real inline date row
-        // and suppress only the second, sticky date that can land on the first bubble.
-        if (floatingDate.getAlpha() != 0f) floatingDate.setAlpha(0f);
     }
 
     private void celebrateGift() {
