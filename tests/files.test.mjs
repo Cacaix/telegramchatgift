@@ -92,6 +92,41 @@ test("save prepares only the scene, download uses the HTTPS URL and bot delivery
   assert.deepEqual(JSON.parse(calls[1].body), { key });
 });
 
+test("saving to Telegram and copying JSON both use editable links without changing the draft", async (t) => {
+  const { calls } = mockGateway(t);
+  const draft = structuredClone(scene);
+  const content = new Node();
+  const url = "https://t.me/nft/DiamondRing-1";
+  const gifts = new Map([
+    ["diamond-ring-silver@1", { kind: "collectible", url }],
+    ["heart-locket-valentine@1", { kind: "collectible" }],
+  ]);
+  let copied;
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text) => {
+        copied = text;
+      },
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else delete navigator.clipboard;
+  });
+  await saveScene(draft, true, content, gifts);
+  const saved = await calls[0].body.text();
+  await content.children[2].find("Копировать JSON").click();
+  assert.equal(copied, saved);
+  const expected = structuredClone(scene);
+  expected.events[1].asset = expected.events[4].asset = url;
+  assert.deepEqual(JSON.parse(saved), expected);
+  assert.deepEqual(draft, scene);
+  assert.match(content.text, /«asset»/);
+  assert.match(content.text, /прежний код/);
+});
+
 test("old clients and failing native download dialogs open a browser link", () => {
   const actions = fileActions(new Blob(["{}"]), null, link, 600, "json");
   const opened = [];

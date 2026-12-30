@@ -29,6 +29,7 @@ import {
 import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
 import { saveScene, SCENE_LIMIT } from "./files.js";
+import { resolveSceneGifts } from "./scene-gifts.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
 const prettyDate = (s) =>
@@ -74,7 +75,8 @@ let draft,
 let clock = 0,
   playing = false,
   animationId,
-  goBack;
+  goBack,
+  importing;
 const sources = new Map(),
   instances = new Map();
 function toast(text) {
@@ -379,7 +381,7 @@ function toggleKeyboard() {
   }
   commit(next);
 }
-function validate(s) {
+function validate(s, catalog = gifts) {
   if (
     s?.schema !== "scene.v1" ||
     s.purpose !== "private-demo" ||
@@ -428,8 +430,12 @@ function validate(s) {
       throw new Error("Выберите фото заново.");
   }
   if (
-    new Set(s.events.map((e) => e.asset).filter((a) => typeof a === "string" && a.startsWith("tg-"))).size >
-    8
+    new Set(
+      s.events
+        .filter((e) => e?.kind === "gift")
+        .map((e) => e.asset)
+        .filter((a) => typeof a === "string" && (a.startsWith("tg-") || a.startsWith("https://t.me/nft/"))),
+    ).size > 8
   )
     throw new Error(errorText.GIFT_LIMIT);
   if (!s.chatDate) s.chatDate = "2025-12-25";
@@ -456,9 +462,9 @@ function validate(s) {
       throw new Error("Между событиями нужно оставить хотя бы 0,25 секунды.");
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(row.chatTime) || row.chatTime < time)
       throw new Error("Время в чате должно идти по порядку.");
-    if (row.kind === "gift" && !gifts.has(row.asset) && !/^tg-[0-9a-f]{40}@1$/.test(row.asset))
+    if (row.kind === "gift" && !catalog.has(row.asset) && !/^tg-[0-9a-f]{40}@1$/.test(row.asset))
       throw new Error(errorText.ASSET_MISSING);
-    checkGiftFields(giftRules, row, gifts.get(row.asset)?.kind);
+    checkGiftFields(giftRules, row, catalog.get(row.asset)?.kind);
     const text = row.kind === "gift" ? row.caption : row.text;
     if (
       (row.kind === "message" || text !== undefined) &&
@@ -955,8 +961,13 @@ function backState() {
     tg.BackButton.show();
   else tg.BackButton.hide();
 }
-function modal(title, back) {
+function releasePanel() {
+  importing?.abort();
+  importing = null;
   videos.release();
+}
+function modal(title, back) {
+  releasePanel();
   stop();
   $("#modalTitle").textContent = title;
   $("#back").hidden = !back;
@@ -967,7 +978,7 @@ function modal(title, back) {
   backState();
 }
 function dismiss() {
-  videos.release();
+  releasePanel();
   if (sheet.open) sheet.close();
   content.replaceChildren();
   goBack = null;
@@ -1286,6 +1297,20 @@ function editEvent(index, ref, existing) {
   content.append(form);
   if (!gift) text.focus();
 }
+async function loadTelegramGift(reference, signal) {
+  try {
+    const result = await request("./app/telegram-gifts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reference }),
+      signal,
+    });
+    return await result.json();
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error(errorText.TELEGRAM_UNAVAILABLE);
+    throw error;
+  }
+}
 function telegramPicker(select, cancel) {
   modal("Подарки Telegram", cancel);
   const ref = input("text", "", {
@@ -1315,22 +1340,13 @@ function telegramPicker(select, cancel) {
     list.inert = true;
     submit.replaceChildren(el("span", "spin"), "Проверяем в Telegram…");
     try {
-      const result = await request("./app/telegram-gifts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reference: value.trim() }),
-      });
-      const entry = await result.json();
+      const entry = await loadTelegramGift(value.trim());
       gifts.set(entry.asset, entry);
       shelf();
       if (form.isConnected) select(entry.asset);
     } catch (err) {
       if (form.isConnected) {
-        const error = el(
-          "p",
-          "error",
-          err instanceof TypeError ? errorText.TELEGRAM_UNAVAILABLE : err.message,
-        );
+        const error = el("p", "error", err.message);
         error.setAttribute("role", "alert");
         submit.after(error);
         error.scrollIntoView({ block: "nearest" });
@@ -1432,7 +1448,7 @@ function more() {
       "list-action",
       () => {
         modal("Сохранить JSON", more);
-        saveScene(draft, telegramSession, content);
+        saveScene(draft, telegramSession, content, gifts);
       },
       "download",
     ),
@@ -1571,16 +1587,37 @@ $("#import").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
+  modal("Загрузить JSON", more);
+  importing = new AbortController();
+  const { signal } = importing;
+  const status = el("p", "hint", "Читаем сцену…");
+  status.setAttribute("role", "status");
+  content.append(status);
   try {
     if (file.size > SCENE_LIMIT) throw new Error("Выберите JSON размером до 1 МБ.");
     const doc = JSON.parse(await file.text());
-    commit(doc, { preserveKeyboard: true });
+    if (signal.aborted) return;
+    const { scene, catalog } = await resolveSceneGifts(doc, gifts, {
+      validate,
+      load: telegramGifts ? loadTelegramGift : null,
+      progress: (n, total) => {
+        status.textContent = "Загружаем подарки из Telegram… " + n + " из " + total;
+      },
+      signal,
+    });
+    if (signal.aborted) return;
+    gifts = catalog;
+    commit(scene, { preserveKeyboard: true });
+    shelf();
   } catch (err) {
+    if (signal.aborted) return;
+    status.remove();
     showError(
       err instanceof SyntaxError || err instanceof TypeError
         ? new Error("Не удалось прочитать сцену. Проверьте формат JSON.")
         : err,
     );
+    content.append(button("Выбрать JSON", "primary", () => $("#import").click(), "upload"));
   }
 };
 document.addEventListener("keydown", (e) => {

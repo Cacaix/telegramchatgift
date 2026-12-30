@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from miniapp.exports import Exports, request_render
-from miniapp.telegram_gifts import GiftError, TelegramGifts
+from miniapp.telegram_gifts import NFT, GiftError, TelegramGifts
 from miniapp.telegram_gifts import item as gift_item
 from studio.errors import Problem
 from studio.gift_transport import GIFT_REF
@@ -30,6 +30,7 @@ FILES = {
     "/api.js": ("api.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     "/files.js": ("files.js", "text/javascript; charset=utf-8"),
+    "/scene-gifts.js": ("scene-gifts.js", "text/javascript; charset=utf-8"),
     "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/keyboard-timeline.js": ("keyboard-timeline.js", "text/javascript; charset=utf-8"),
@@ -168,9 +169,10 @@ def preview_palette(palette):
 def collectible_details(gift, manifest):
     gift["palette"] = preview_palette(manifest["backdrop"])
     link = manifest.get("source_evidence", {}).get("public_reference", "")
-    match = re.fullmatch(r"https://t\.me/nft/[a-zA-Z0-9_-]{1,96}-([1-9][0-9]{0,12})", link)
-    if match:
-        gift["edition"] = int(match[1])
+    match = NFT.fullmatch(link) if isinstance(link, str) else None
+    if match and link.startswith("https://t.me/nft/"):
+        gift["url"] = "https://t.me/nft/" + match[1]
+        gift["edition"] = int(match[1].rsplit("-", 1)[1])
 
 
 def imported_item(bundle):

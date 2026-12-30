@@ -138,6 +138,7 @@ class MiniAppTests(unittest.TestCase):
             {
                 "/videos.js",
                 "/files.js",
+                "/scene-gifts.js",
                 "/timeline.js",
                 "/keyboard-timeline.js",
                 "/scene-tools.js",

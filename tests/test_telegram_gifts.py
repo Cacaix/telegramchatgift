@@ -77,15 +77,18 @@ class TelegramGiftTests(unittest.TestCase):
             bundle = self.gifts.query("one", "https://t.me/nft/LightSword-83744")
         gift = imported_item(bundle)
         self.assertEqual(gift["edition"], 83744)
+        self.assertEqual(gift["url"], "https://t.me/nft/LightSword-83744")
         self.assertEqual(gift["title"], "Light Sword")
         self.assertNotIn(b"private owner", encode(bundle))
         self.assertEqual(imported_item(self.gifts.get("one", gift["asset"])), gift)
         meta = bundle["manifest"]["source_evidence"]
         del meta["public_reference"]
         self.assertNotIn("edition", imported_item(bundle))
+        self.assertNotIn("url", imported_item(bundle))
         self.assertNotEqual(imported_item(bundle)["asset"], gift["asset"])
         meta["public_reference"] = "https://example.org/nft/Other-10"
         self.assertNotIn("edition", imported_item(bundle))
+        self.assertNotIn("url", imported_item(bundle))
 
     def regular(self):
         data = synthetic()

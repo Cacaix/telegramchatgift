@@ -1,5 +1,6 @@
 import { button, el, icon, saveLink } from "./ui.js";
 import { errorText, request, tg } from "./api.js";
+import { portableScene } from "./scene-gifts.js";
 
 export const SCENE_LIMIT = 1024 * 1024;
 
@@ -152,8 +153,9 @@ function copyButton(text) {
   return area;
 }
 
-export async function saveScene(scene, telegram, content) {
-  const text = serializeScene(scene);
+export async function saveScene(scene, telegram, content, gifts) {
+  const backup = portableScene(scene, gifts);
+  const text = serializeScene(backup);
   const blob = new Blob([text], { type: "application/json" });
   const bytes = blob.size.toLocaleString("ru-RU");
   const info = el(
@@ -167,6 +169,29 @@ export async function saveScene(scene, telegram, content) {
   const hint = el("p", "hint");
   hint.setAttribute("role", "status");
   content.append(info, body, copyButton(text));
+  if (scene.events.some((row) => row.kind === "gift")) {
+    content.append(
+      el(
+        "p",
+        "hint",
+        "Чтобы заменить подарок, вставьте новую ссылку t.me/nft/… в поле «asset» и загрузите JSON.",
+      ),
+    );
+    const missing = scene.events.some(
+      (row, i) =>
+        row.kind === "gift" &&
+        gifts?.get(row.asset)?.kind === "collectible" &&
+        row.asset === backup.events[i].asset,
+    );
+    if (missing)
+      content.append(
+        el(
+          "p",
+          "hint",
+          "Для подарков без известного номера сохранён прежний код. Его тоже можно заменить ссылкой.",
+        ),
+      );
+  }
   const local = () => {
     try {
       localScene(blob);
