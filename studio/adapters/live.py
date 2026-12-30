@@ -17,9 +17,31 @@ from studio.adapters.files import lock_file
 from studio.adapters.native import NativeHost, _stop, process
 from studio.adapters.verify import OutputVerifier, reference_label
 from studio.errors import Problem
+from studio.render_stream import progress_frame
 from studio.wire import canonical
 
 MAX_FRAGMENT = 16 * 1024 * 1024
+
+
+def export_progress(blocks, total):
+    """Parse FFmpeg -progress, independent of how the pipe splits its lines."""
+    pending = b""
+    previous = frames = size = 0
+    for block in blocks:
+        *lines, pending = (pending + block).split(b"\n")
+        if len(pending) > 4096:
+            raise Problem("ENCODE_FAILED", "Нет данных о ходе кодирования.", stage="encode")
+        for line in lines:
+            key, _, value = line.partition(b"=")
+            if key == b"frame" and value.strip().isdigit():
+                frames = int(value)
+            elif key == b"total_size" and value.strip().isdigit():
+                size = int(value)
+            elif key == b"progress" and previous < frames < total:
+                previous = frames
+                yield progress_frame(frames, size)
+    if frames != total:
+        raise Problem("VIDEO_INVALID", "Кодировщик записал не все кадры.", stage="encode")
 
 
 def fragments(blocks):
@@ -167,7 +189,7 @@ class Capture:
         if encoder.returncode:
             raise Problem("ENCODE_FAILED", "Сбой кодирования MP4.", stage="encode")
 
-    def render(self, plan, emit, *, media=None):
+    def render(self, plan, emit, *, media=None, download=False):
         """A failed or interrupted job never leaves a writer attached to the next job."""
         work = self.root / uuid.uuid4().hex
         work.mkdir()
@@ -188,7 +210,10 @@ class Capture:
                 texts = [e["text"] for e in document["events"] if e["id"] in replies]
                 (inputs / "live.json").write_bytes(canonical(texts))
                 os.mkfifo(work / "keyboard", mode=0o600)
-            command = self.host._encoder_args(None, document["output"], fifo=work / "frames")
+            path = work / "video.mp4"
+            command = self.host._encoder_args(
+                path if download else None, document["output"], fifo=work / "frames"
+            )
             deadline = time.monotonic() + self.host.render_timeout(document["output"])
             try:
                 with process(command, stage="encode", cwd=work, tmp=work, stdout=sp.PIPE) as encoder:
@@ -197,10 +222,16 @@ class Capture:
                         self.ime.stdin.flush()
                     self.jvm.stdin.write(f"{work.name} {plan.sha}\n".encode("ascii"))
                     self.jvm.stdin.flush()
-                    with (work / "video.mp4").open("xb") as video:
-                        for fragment in fragments(self._read(encoder, work, deadline)):
-                            video.write(fragment)
-                            emit(fragment)
+                    blocks = self._read(encoder, work, deadline)
+                    if download:
+                        for report in export_progress(blocks, document["frameCount"]):
+                            emit(report)
+                        emit(progress_frame(document["frameCount"], path.stat().st_size))
+                    else:
+                        with path.open("xb") as video:
+                            for fragment in fragments(blocks):
+                                video.write(fragment)
+                                emit(fragment)
             except BaseException:
                 # The renderer may be blocked opening or writing the per-request FIFO.
                 # Killing it also prevents a partially applied dialog from leaking.
@@ -212,6 +243,14 @@ class Capture:
             # A rejected MP4 cannot leave a FIFO writer or an unfinished dialog.
             stats = json.loads((work / "observations.json").read_bytes())
             with lock_file(work / "lease") as lease:
-                return OutputVerifier(self.host).verify(work, plan, stats, lease, contact=False)
+                checks = OutputVerifier(self.host).verify(
+                    work, plan, stats, lease, contact=False, indexed=download
+                )
+            if download:
+                # Only send the actual file after verifying these exact bytes.
+                with path.open("rb") as video:
+                    while block := video.read(65536):
+                        emit(block)
+            return checks
         finally:
             shutil.rmtree(work)

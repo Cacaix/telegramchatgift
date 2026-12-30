@@ -42,6 +42,8 @@ python3 tools/check-api.py docs/examples/live.scene.json /tmp/live.mp4
 
 В [примере с разным темпом](examples/typing-speed.scene.json) `keyboard.keysPerSecond` задаёт общую скорость 10 нажатий в секунду, а `keyboard.replySpeeds` замедляет первую реплику до 2 нажатий в секунду. Оба поля необязательны. Допустимы целые значения от 1 до 12. При нехватке времени на набор увеличьте интервал между событиями или выберите более быстрый темп.
 
+В [примере с таймлайном](examples/keyboard-timeline.scene.json) `keyboard.visibility: "manual"` задаёт показ по времени. Интервалы `{ "openMs": 600, "closeMs": 2700 }` и `{ "openMs": 4500, "closeMs": 6600 }` допускают набор до начала скрытия. Другие режимы — `always`, `typing` и `hidden`. Если на выбранный темп не хватает времени, API возвращает `DRAFT_UNDERSAMPLED` с идентификатором реплики. Ошибочные границы дают `INVALID_TIMELINE`.
+
 Проверяйте флаг `liveKeyboard: true` в `GET /readyz`. Без FlorisBoard запрос с `mode: "live"` вернёт HTTP 400 с кодом `IME_UNAVAILABLE`. В локальном прогоне Docker Desktop на прогретом сервисе для примера при 30 кадрах/с первый фрагмент пришёл за 461 мс, первый кадр декодирован за 502 мс, весь девятисекундный ролик получен за 12,27 с. После запроса `docker stats` показал 1,47 ГиБ у API с обеими JVM и 18 МиБ у Mini App. Это единичный замер, пиковая память может быть выше.
 
 <a id="contract"></a>
@@ -58,6 +60,8 @@ python3 tools/check-api.py docs/examples/live.scene.json /tmp/live.mp4
 | `GET /v1/scene.schema.json` | [JSON Schema](contracts/scene.v1.schema.json) входного документа. |
 | `GET /v1/gifts` | `200` и объект с полями `purpose` и `gifts`. В списке только установленные подарки Telegram. Без каталога список пуст. |
 | `POST /v1/render` | Тело запроса — один [документ scene.v1](architecture/contracts.md) в UTF-8. Ответ — `200 video/mp4` с `Transfer-Encoding: chunked`. |
+
+Фоновый экспорт Mini App отдельно согласует `Accept: application/vnd.telegramchat.export-v1`. При таком запросе ответ с тем же типом содержит записи прогресса `prog` (размер и тип, затем число кадров uint32 и размер файла uint64, big-endian). После финального счётчика и проверки идёт обычный MP4 с `ftyp`, `moov`, необязательным `free` и `mdat`. Шлюз сохраняет только эти блоки, сверяет размер и ждёт штатного конца HTTP-ответа. Обычный клиент без этого заголовка получает потоковый MP4, как прежде.
 
 Укажите `Content-Type: application/json` и `Content-Length`. Входящий запрос с `Transfer-Encoding` не поддерживается. Для HTTP действуют ограничения в 1 МиБ, 120 секунд видео, 200 событий, 128 символов в имени и 4096 в сообщении. Ограничения на размер видимой строки проверяет сам экран Telegram. Поддерживаются 24, 30 и 60 кадров/с. Без `output.device` размер равен 720 × 1600. Для выбора размера передайте [идентификатор модели](architecture/contracts.md#video-presets). В образе доступны [шесть локальных ресурсов](implementation.md#media) для `private-demo`. Произвольные пути, URL, токены и настоящие идентификаторы Telegram не принимаются.
 

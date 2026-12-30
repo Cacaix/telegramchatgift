@@ -139,6 +139,7 @@ class MiniAppTests(unittest.TestCase):
                 "/videos.js",
                 "/files.js",
                 "/timeline.js",
+                "/keyboard-timeline.js",
                 "/scene-tools.js",
                 "/emoji-picker.js",
                 "/gift-events.js",
@@ -383,7 +384,7 @@ class MiniAppTests(unittest.TestCase):
             self.assertEqual(self.request("/app/exports", b"{}").status, 400)
             self.assertEqual(self.request("/app/render", b"invalid").status, 400)
             key = Path(self.ready_video()).stem
-            with patch("miniapp.server.send_document", return_value="SENT") as send:
+            with patch("miniapp.server.send_to_chat", return_value="SENT") as send:
                 for _ in range(2):
                     body = json.dumps({"key": key}).encode()
                     self.assertEqual(self.request("/app/send-video", body).status, 200)
@@ -456,15 +457,19 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(self.request(route, body).status, 200)
         self.assertEqual(self.request(route, body).status, 200)
         connection.assert_called_once_with("api.telegram.org", timeout=90)
-        bot.putrequest.assert_called_once_with("POST", f"/bot{TOKEN}/sendDocument")
+        bot.putrequest.assert_called_once_with("POST", f"/bot{TOKEN}/sendVideo")
         headers = dict(call.args for call in bot.putheader.call_args_list)
         data = bot.endheaders.call_args.args[0] + b"".join(call.args[0] for call in bot.send.call_args_list)
         self.assertEqual(int(headers["Content-Length"]), len(data))
         self.assertIn(b'name="chat_id"\r\n\r\n25\r\n', data)
-        self.assertIn(b'filename="chat.mp4"\r\nContent-Type: video/mp4\r\n\r\nftypmdat\r\n', data)
+        self.assertIn(b'name="supports_streaming"\r\n\r\ntrue\r\n', data)
+        self.assertNotIn(b'name="document"', data)
+        self.assertIn(
+            b'name="video"; filename="chat.mp4"\r\nContent-Type: video/mp4\r\n\r\nftypmdat\r\n', data
+        )
         self.assertEqual(self.request(path, auth=False).read(), b"ftypmdat")
 
-    @patch("miniapp.server.send_document", return_value="DELIVERY_FAILED")
+    @patch("miniapp.server.send_to_chat", return_value="DELIVERY_FAILED")
     def test_delivery_retry_and_expiration(self, send):
         path = self.ready_video()
         body = json.dumps({"key": Path(path).stem}).encode()
@@ -536,8 +541,12 @@ class MiniAppTests(unittest.TestCase):
         data = bot.endheaders.call_args.args[0] + b"".join(call.args[0] for call in bot.send.call_args_list)
         self.assertEqual(int(headers["Content-Length"]), len(data))
         self.assertIn(b'name="chat_id"\r\n\r\n25\r\n', data)
+        self.assertNotIn(b'name="supports_streaming"', data)
         self.assertIn(
-            b'filename="chat.scene.json"\r\nContent-Type: application/json\r\n\r\n' + SCENE + b"\r\n", data
+            b'name="document"; filename="chat.scene.json"\r\nContent-Type: application/json\r\n\r\n'
+            + SCENE
+            + b"\r\n",
+            data,
         )
         self.assertEqual(self.request(path, auth=False).read(), SCENE)
 
@@ -565,7 +574,7 @@ class MiniAppTests(unittest.TestCase):
         with patch("miniapp.server.tempfile.NamedTemporaryFile", side_effect=OSError):
             self.assertEqual(self.request(route, SCENE).status, 503)
 
-    @patch("miniapp.server.send_document", return_value="BOT_CHAT_UNAVAILABLE")
+    @patch("miniapp.server.send_to_chat", return_value="BOT_CHAT_UNAVAILABLE")
     def test_json_delivery_retries_expiry_and_cache_are_independent_of_mp4(self, send):
         video = self.ready_video()
         with patch.object(self.gateway.scene_files, "limit", len(SCENE)):

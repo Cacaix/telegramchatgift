@@ -127,6 +127,96 @@ class StageTest(unittest.TestCase):
                 row["atMs"] -= 1
                 self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/1/atMs")
 
+    def test_keyboard_intervals_move_the_native_composer_and_keep_the_original_send_frames(self):
+        for fps in FPS:
+            doc = example("keyboard-timeline")
+            doc["output"]["fps"] = fps
+            plan = self.plan(doc)
+            track = [(item["frame"], item["height"]) for item in plan["keyboardInsets"]]
+            self.assertEqual(track, sorted(set(track)))
+            self.assertEqual(track[0], (0, 0))
+            slide = first_frame(200, fps)
+            for interval in doc["keyboard"]["intervals"]:
+                opening = first_frame(interval["openMs"], fps)
+                closing = first_frame(interval["closeMs"], fps)
+                self.assertIn((opening + slide, 505), track)
+                self.assertIn((closing + slide, 0), track)
+                self.assertTrue(any(0 < h < 505 for f, h in track if opening < f < opening + slide))
+                self.assertTrue(any(0 < h < 505 for f, h in track if closing < f < closing + slide))
+            steps = plan["draftChanges"]
+            self.assertEqual(len(steps), 19)
+            self.assertGreaterEqual(steps[0]["pressFrame"], first_frame(600, fps) + slide)
+            self.assertEqual(steps[4]["text"], "Иду 👋")
+            self.assertLess(steps[4]["atMs"], 2700)
+            self.assertEqual(steps[5], {"text": "", "atMs": 3200, "cursorUtf16": 0})
+            self.assertGreaterEqual(steps[6]["pressFrame"], first_frame(4500, fps) + slide)
+            self.assertEqual(steps[-1]["atMs"], 6400)
+            kb = doc["keyboard"]
+            kb["replySpeeds"]["on-my-way"] = 2
+            self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/1/atMs")
+            kb["replySpeeds"]["on-my-way"] = 3
+            kb["keysPerSecond"] = 7
+            self.problem(doc, "DRAFT_UNDERSAMPLED", "/events/3/atMs")
+            kb["keysPerSecond"] = 8
+            self.assertEqual(self.plan(doc)["frameCount"], first_frame(7400, fps))
+            kb["intervals"].pop()
+            self.problem(doc, "DRAFT_UNDERSAMPLED", "/keyboard/intervals")
+
+    def test_visibility_can_be_automated_hidden_or_independent_of_typing(self):
+        doc = example("keyboard-timeline")
+        kb = doc["keyboard"]
+        del kb["intervals"]
+        kb["visibility"] = "typing"
+        track = self.plan(doc)["keyboardInsets"]
+        self.assertEqual(sum(r["height"] == 505 for r in track), 2)
+        doc["events"].pop(2)
+        doc["events"][2]["atMs"] = 4500
+        auto = self.plan(doc)
+        self.assertEqual(sum(r["height"] == 505 for r in auto["keyboardInsets"]), 1)
+        kb["visibility"] = "hidden"
+        hidden = self.plan(doc)
+        self.assertEqual(hidden["keyboardInsets"], [{"frame": 0, "height": 0}])
+        self.assertEqual(auto["draftChanges"], hidden["draftChanges"])
+        del kb["visibility"]
+        self.assertNotIn("keyboardInsets", self.plan(doc))
+        doc["keyboard"] = {
+            "mode": "live",
+            "replyIds": [],
+            "visibility": "manual",
+            "intervals": [{"openMs": 0, "closeMs": 7400}],
+        }
+        idle = self.plan(doc)
+        self.assertEqual(idle["draftChanges"], [])
+        self.assertEqual(idle["keyboardInsets"], [{"frame": 0, "height": 505}])
+        doc["keyboard"] = {"mode": "live", "replyIds": []}
+        self.problem(doc, "BAD_INPUT")
+
+    def test_unplayable_keyboard_visibility_is_rejected_before_render(self):
+        doc = example("keyboard-timeline")
+        kb = doc["keyboard"]
+        for intervals in (
+            [],
+            [{"openMs": -1, "closeMs": 1500}],
+            [{"openMs": 0}],
+            [{"openMs": 0, "closeMs": 500}] * 201,
+        ):
+            kb["intervals"] = intervals
+            self.problem(doc, "BAD_INPUT")
+        for intervals in (
+            [{"openMs": 400, "closeMs": 600}],
+            [{"openMs": 900, "closeMs": 800}],
+            [{"openMs": 0, "closeMs": 7401}],
+            [{"openMs": 0, "closeMs": 1700}, {"openMs": 1690, "closeMs": 4300}],
+            [{"openMs": 0, "closeMs": 1700}, {"openMs": 1700, "closeMs": 4300}],
+        ):
+            kb["intervals"] = intervals
+            self.problem(doc, "INVALID_TIMELINE")
+        kb["visibility"] = "hidden"
+        self.problem(doc, "BAD_INPUT")
+        del kb["intervals"]
+        kb["visibility"] = "manual"
+        self.problem(doc, "BAD_INPUT")
+
     def test_invalid_or_unbound_keyboard_speeds(self):
         doc = example("live")
         keyboard = doc["keyboard"]
@@ -316,12 +406,13 @@ class StageTest(unittest.TestCase):
         properties = scene_schema()["properties"]["output"]["properties"]
         self.assertEqual(properties["device"]["enum"], list(DEVICES))
         self.assertEqual(properties["fps"]["enum"], list(FPS))
-        self.assertEqual(len(DEVICES), 24)
+        self.assertEqual(len(DEVICES), 25)
         self.assertEqual(len({d.name for d in DEVICES.values()}), len(DEVICES))
         self.assertEqual(
             {(d.width, d.height) for d in DEVICES.values()},
             {
                 (720, 1600),
+                (1080, 1920),
                 (1320, 2868),
                 (1206, 2622),
                 (1290, 2796),
@@ -417,6 +508,28 @@ class StageTest(unittest.TestCase):
         }
         probe = {"streams": [stream], "format": {"duration": "5.5", "format_name": "mp4"}}
         self.assertEqual(check_stream(probe, plan)["fps"], 60)
+        with self.assertRaises(Problem):
+            check_stream(probe, plan, indexed=True)
+        stream.update(
+            nb_frames="330",
+            start_time="0.000",
+            duration="5.500",
+            codec_tag_string="avc1",
+            pix_fmt="yuv420p",
+        )
+        self.assertEqual(check_stream(probe, plan, indexed=True)["fps"], 60)
+        for key, invalid in (
+            ("nb_frames", "N/A"),
+            ("nb_frames", "0"),
+            ("nb_frames", "329"),
+            ("duration", "0"),
+            ("duration", "5.45"),
+            ("start_time", "0.100"),
+            ("codec_tag_string", "mp4v"),
+            ("pix_fmt", "yuv444p"),
+        ):
+            with self.assertRaises(Problem):
+                check_stream({**probe, "streams": [{**stream, key: invalid}]}, plan, indexed=True)
         for changes in (
             {"width": 720, "height": 1600},
             {"avg_frame_rate": "30/1"},

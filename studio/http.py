@@ -25,7 +25,7 @@ from studio.errors import Problem
 from studio.gift_transport import INTERNAL_PATH, MAX_ENVELOPE, SIGNATURE, encode, signature
 from studio.media.application import Catalog
 from studio.media.domain import BOT, MIRROR, check
-from studio.render_stream import ERROR_HEADER, error_frame
+from studio.render_stream import ERROR_HEADER, EXPORT_TYPE, error_frame
 from studio.staging.application import prepare
 from studio.wire import parse
 
@@ -135,7 +135,7 @@ class Service:
                 LOG.error("worker initialization failed (%s)", getattr(exc, "code", type(exc).__name__))
             self.stop.wait(1)
 
-    def render(self, raw, emit, *, imported=False):
+    def render(self, raw, emit, *, imported=False, download=False):
         if not self.ready.is_set():
             raise Problem("WARMING_UP", "Идёт прогрев исполнителя.", stage="render")
         if not self.slot.acquire(blocking=False):
@@ -149,9 +149,11 @@ class Service:
                     raise Problem("BAD_INPUT", "Неверная сцена.", stage="read")
                 doc = scene(encode(packet["scene"]))
                 media = ImportedMedia(self.media, doc, packet["gifts"])
-                return self.capture.render(prepare(doc, Catalog(media)).plan, emit, media=media)
+                return self.capture.render(
+                    prepare(doc, Catalog(media)).plan, emit, media=media, download=download
+                )
             plan = prepare(scene(raw), self.catalog).plan
-            return self.capture.render(plan, emit)
+            return self.capture.render(plan, emit, download=download)
         finally:
             if self.capture is not None and not self.capture.running():
                 self.ready.clear()
@@ -222,13 +224,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         first = None
         diagnostics = self.headers.get(ERROR_HEADER) == "1"
+        download = self.headers.get("Accept") == EXPORT_TYPE
 
         def emit(fragment):
             nonlocal first
             if first is None:
                 first = elapsed_ms(start)
                 self.send_response(200)
-                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Type", EXPORT_TYPE if download else "video/mp4")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Transfer-Encoding", "chunked")
                 self.send_header("Connection", "close")
@@ -247,9 +250,9 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     self._json(403, {"code": "ACCESS_DENIED"})
                     return
-                checks = self.server.service.render(raw, emit, imported=True)
+                checks = self.server.service.render(raw, emit, imported=True, download=download)
             else:
-                checks = self.server.service.render(self._body(), emit)
+                checks = self.server.service.render(self._body(), emit, download=download)
             # Finish chunked framing only after decoding and verifying the entire MP4.
             self.wfile.write(b"0\r\n\r\n")
             LOG.info(

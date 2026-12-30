@@ -7,13 +7,16 @@ import {
   frameAt,
   giftFrame,
   keyIssue,
+  keyboardWindows,
   loadEmoji,
+  manualWindows,
   positionAt,
   setTyping,
   typingSlots,
   typingSteps,
 } from "./timeline.js";
 import { typingEditor } from "./scene-tools.js";
+import { keyboardPreview } from "./keyboard-timeline.js";
 import { emojiField } from "./emoji-picker.js";
 import {
   checkGiftFields,
@@ -58,6 +61,7 @@ let telegramSession = false;
 let liveAvailable = false;
 let emojiGroups, devices, frameRates, giftRules;
 let previewDrafts = [];
+let showKeyboard;
 // A quick off/on comparison should keep the selected messages and tempos.
 // Any edit creates a different scene, so stale settings cannot leak into a new draft.
 const mutedKeyboards = new WeakMap();
@@ -317,13 +321,17 @@ function drawKeyboard() {
   const rates = new Set(slots.filter(({ e }) => selected.has(e.id)).map(({ rate }) => rate));
   const [rate] = rates;
   const speed = rates.size > 1 ? "разный темп" : rate ? rate + " наж./с" : "авто";
+  const display = { manual: "по таймлайну", typing: "при наборе", hidden: "скрыта" }[
+    draft.keyboard.visibility
+  ];
   $("#keyboardHint").textContent = !enabled
     ? "Показывать нажатия в MP4"
     : !liveAvailable
       ? "FlorisBoard недоступна на этом рендерере"
-      : selected.size + " из " + slots.length + " · " + speed;
+      : (display || selected.size + " из " + slots.length) + " · " + (selected.size ? speed : "без набора");
   $(".live-composer").hidden = !enabled;
-  previewDrafts = typingSteps(draft);
+  previewDrafts = typingSteps(draft, true);
+  showKeyboard = keyboardPreview($("#keyboardPreview"), draft, slots, previewDrafts);
 }
 function chooseTyping(scene = draft) {
   let back;
@@ -339,10 +347,21 @@ function chooseTyping(scene = draft) {
       sheet.scrollTop = scroll;
     };
   }
-  typingEditor(scene, modal, (next) => commit(next, { preserveKeyboard: true }), {
-    back,
-    initial: mutedKeyboards.get(scene),
-  });
+  const position = Math.min(clock, scene.output.durationMs);
+  typingEditor(
+    scene,
+    modal,
+    (next) => {
+      const keepTime = scene === draft && position < scene.output.durationMs;
+      commit(next, { preserveKeyboard: true });
+      if (keepTime) seek(position);
+    },
+    {
+      back,
+      position,
+      initial: mutedKeyboards.get(scene),
+    },
+  );
 }
 function toggleKeyboard() {
   const next = clone(draft);
@@ -354,7 +373,6 @@ function toggleKeyboard() {
   } else {
     setTyping(next);
     const slots = typingSlots(next);
-    if (!slots.length) return toast("Добавьте исходящее сообщение.");
     if (next.keyboard.mode === "off") return chooseTyping();
     if (slots.length !== next.keyboard.replyIds.length)
       toast("Часть реплик появится сразу. Выбрать набор можно в настройках клавиатуры.");
@@ -461,14 +479,18 @@ function validate(s) {
   )
     throw new Error("Увеличьте длительность ролика, чтобы последнее событие попало в кадр.");
   checkTypingSpeed(s.keyboard);
+  manualWindows(s.keyboard, s.output);
   if (s.keyboard.mode === "live") {
     const ids = s.keyboard.replyIds;
-    if (!Array.isArray(ids) || !ids.length) throw new Error("Выберите исходящие реплики для набора.");
+    if (!Array.isArray(ids) || (!ids.length && s.keyboard.visibility !== "manual"))
+      throw new Error("Выберите исходящие реплики для набора.");
     const chosen = typingSlots(s).filter((slot) => ids.includes(slot.e.id));
     if (chosen.length !== ids.length || chosen.some((slot, i) => slot.e.id !== ids[i]))
       throw new Error("Проверьте порядок исходящих сообщений для набора.");
     const skipped = chosen.find((slot) => slot.reason);
     if (skipped?.issue) throw new Error("Набор недоступен — " + skipped.issue + ".");
+    if (skipped && s.keyboard.visibility === "manual")
+      throw new Error("Набор не помещается в интервал показа клавиатуры. Увеличьте интервал или скорость.");
     if (skipped) throw new Error(errorText[skipped.reason]);
   }
 }
@@ -627,7 +649,15 @@ function draw() {
   $("#dimensions").replaceChildren(el("span", "truncate", format), icon("down", 14));
   $("#dimensions").title = format;
   $("#duration").textContent = preciseTime(draft.output.durationMs);
+  const { durationMs, fps } = draft.output;
+  const windows = ["typing", "manual"].includes(draft.keyboard.visibility) ? keyboardWindows(draft) : [];
   $("#marks").replaceChildren(
+    ...windows.map(({ open, close }) => {
+      const band = el("span", "keyboard-band");
+      band.style.left = (open * 100) / frameAt(durationMs, fps) + "%";
+      band.style.width = ((close - open) * 100) / frameAt(durationMs, fps) + "%";
+      return band;
+    }),
     ...draft.events.map((e) => {
       const mark = el("i", e.kind === "gift" ? "gift" : e.senderId === draft.selfId ? "mine" : "");
       mark.style.left = (e.atMs * 100) / draft.output.durationMs + "%";
@@ -844,6 +874,7 @@ function followEvent(count, reset) {
 function seek(ms, reset = false) {
   clock = ms = Math.floor(ms);
   if (draft.keyboard.mode === "live") {
+    showKeyboard(ms);
     const preview = $("#typingPreview");
     let text = "";
     for (const step of previewDrafts) {
@@ -998,7 +1029,12 @@ function settings(focus, showPeople = !!focus) {
         : " · H.264";
     formatNote.textContent = "MP4 · " + pixels + " × " + height + note;
   }
-  model.onchange = evenWidth.onchange = describeFormat;
+  model.onchange = () => {
+    // Prefer 4:2:0 for newly selected models. An imported scene keeps its exact width.
+    evenWidth.checked = devices.get(model.value).width % 2 === 1;
+    describeFormat();
+  };
+  evenWidth.onchange = describeFormat;
   describeFormat();
   const label = input("checkbox", "", { checked: draft.output.showLabel !== false });
   const automatic = input("checkbox", "", { checked: !!draft.output.typingMs });
@@ -1455,7 +1491,7 @@ const videos = createVideoPanel({
         "edit",
       );
     if (["DRAFT_UNDERSAMPLED", "KEY_UNAVAILABLE", "DRAFT_MISMATCH", "IME_UNAVAILABLE"].includes(job.code))
-      return button("Настройки клавиатуры", "primary", chooseTyping, "keyboard");
+      return button("Настройки клавиатуры", "primary", () => chooseTyping(), "keyboard");
     return null;
   },
   onKeyboard(available) {
@@ -1490,7 +1526,9 @@ $("#undo").onclick = () => historyStep(undo, redo);
 $("#keyboardToggle").prepend(icon("keyboard", 24));
 $("#keyboardToggle").onclick = toggleKeyboard;
 $("#typingOptions").onclick = () => chooseTyping();
-$(".live-composer").prepend(icon("keyboard", 21));
+$(".live-composer").prepend(
+  button("Настроить показ клавиатуры", "ico", () => chooseTyping(), "keyboard", true),
+);
 $(".live-composer").append(icon("plane", 18));
 $("#redo").onclick = () => historyStep(redo, undo);
 $("#editTab").onclick = () => tab(false);

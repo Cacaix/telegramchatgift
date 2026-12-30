@@ -1,0 +1,29 @@
+{
+  "schema": "scene.v1",
+  "id": "keyboard-timeline",
+  "purpose": "private-demo",
+  "chatDate": "2026-02-14",
+  "selfId": "me",
+  "participants": [
+    { "id": "friend", "name": "Мира", "status": "online" },
+    { "id": "me", "name": "Саша" }
+  ],
+  "output": { "profile": "android-xhdpi-dark-v1", "fps": 30, "durationMs": 7400 },
+  "keyboard": {
+    "mode": "live",
+    "visibility": "manual",
+    "intervals": [
+      { "openMs": 600, "closeMs": 2700 },
+      { "openMs": 4500, "closeMs": 6600 }
+    ],
+    "replyIds": ["on-my-way", "here"],
+    "keysPerSecond": 10,
+    "replySpeeds": { "on-my-way": 4 }
+  },
+  "events": [
+    { "id": "hello", "kind": "message", "senderId": "friend", "atMs": 0, "chatTime": "19:00", "text": "Ты скоро?" },
+    { "id": "on-my-way", "kind": "message", "senderId": "me", "atMs": 3200, "chatTime": "19:00", "text": "Иду 👋" },
+    { "id": "question", "kind": "message", "senderId": "friend", "atMs": 4000, "chatTime": "19:01", "text": "Тебя встретить?" },
+    { "id": "here", "kind": "message", "senderId": "me", "atMs": 6400, "chatTime": "19:01", "text": "Уже у двери!" }
+  ]
+}

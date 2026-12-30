@@ -12,7 +12,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE
-from studio.render_stream import ERROR_HEADER, ERROR_TYPE, MAX_ERROR, error_fields
+from studio.render_stream import (
+    ERROR_HEADER,
+    ERROR_TYPE,
+    EXPORT_TYPE,
+    MAX_ERROR,
+    PROGRESS,
+    PROGRESS_TYPE,
+    error_fields,
+)
 from studio.video import DEVICES, FPS
 
 ACTIVE = {"preparing", "rendering", "verifying", "cancelling"}
@@ -24,10 +32,11 @@ class ExportError(Exception):
         self.code, self.event = code, event
 
 
-def request_render(conn, body, packet, *, diagnostics=False):
+def request_render(conn, body, packet, *, download=False):
     headers = {"Content-Type": "application/json"}
-    if diagnostics:
+    if download:
         headers[ERROR_HEADER] = "1"
+        headers["Accept"] = EXPORT_TYPE
     if packet:
         body, headers[SIGNATURE] = packet
     conn.request("POST", INTERNAL_PATH if packet else "/v1/render", body, headers)
@@ -45,35 +54,13 @@ def renderer_error(response):
     return ExportError("NOT_READY")
 
 
-def boxes(data):
-    """Walk children of a small movie fragment, never scan compressed video for box names."""
-    start = 0
-    while start < len(data):
-        size = int.from_bytes(data[start : start + 4], "big")
-        if size < 8 or start + size > len(data):
-            raise ExportError("VIDEO_INVALID")
-        yield data[start + 4 : start + 8], data[start + 8 : start + size]
-        start += size
-
-
-def sample_count(moof):
-    # The native profile has one H.264 track. Each trun starts with flags and a sample count.
-    frames = 0
-    for kind, traf in boxes(moof):
-        if kind == b"traf":
-            for name, run in boxes(traf):
-                if name == b"trun" and len(run) >= 8:
-                    frames += int.from_bytes(run[4:8], "big")
-    if not frames:
-        raise ExportError("VIDEO_INVALID")
-    return frames
-
-
 def copy_video(response, out, limit, total_frames, progress, *, diagnostics=False):
-    """Count complete fragments while streaming to disk, then await the verified HTTP terminator."""
+    """Strip progress records and accept only a complete, verified fast-start MP4."""
     expected = b"ftyp"
-    frames = size = pending = 0
+    frames = reported_size = size = 0
     while header := response.read(8):
+        if len(header) != 8:
+            raise ExportError("VIDEO_INTERRUPTED")
         length = int.from_bytes(header[:4], "big")
         kind = header[4:]
         if diagnostics and kind == ERROR_TYPE:
@@ -85,33 +72,42 @@ def copy_video(response, out, limit, total_frames, progress, *, diagnostics=Fals
             code, _, event = payload.decode("ascii").partition(" ")
             code, event = error_fields(code, event)
             raise ExportError(code or "VIDEO_INTERRUPTED", event)
-        if kind != expected or length < 8 or length > 16 * 1024 * 1024:
+        if kind == PROGRESS_TYPE:
+            if length != 8 + PROGRESS.size or size or frames == total_frames:
+                raise ExportError("VIDEO_INVALID")
+            payload = response.read(PROGRESS.size)
+            if len(payload) != PROGRESS.size:
+                raise ExportError("VIDEO_INTERRUPTED")
+            count, reported_size = PROGRESS.unpack(payload)
+            if not frames < count <= total_frames:
+                raise ExportError("VIDEO_INVALID")
+            if reported_size > limit:
+                raise ExportError("VIDEO_LIMIT")
+            frames = count
+            progress(frames, reported_size)
+            continue
+        if frames != total_frames or length < 8:
             raise ExportError("VIDEO_INVALID")
-        if size + length > limit:
-            raise ExportError("VIDEO_LIMIT")
+        # FFmpeg may reserve one small free box between the sample table and media.
+        if expected == b"free" and kind == b"mdat":
+            expected = b"mdat"
+        if kind != expected or (kind != b"free" and length == 8):
+            raise ExportError("VIDEO_INVALID")
         size += length
+        if size > limit:
+            raise ExportError("VIDEO_LIMIT")
+        if size > reported_size:
+            raise ExportError("VIDEO_INVALID")
         out.write(header)
         remaining = length - 8
-        if kind == b"moof" and remaining > 65536:
-            raise ExportError("VIDEO_INVALID")
         while remaining:
             block = response.read(min(65536, remaining))
             if not block:
                 raise ExportError("VIDEO_INTERRUPTED")
             out.write(block)
             remaining -= len(block)
-            if kind == b"moof":
-                pending = sample_count(block)
-        if kind == b"mdat":
-            if not pending or length == 8 or frames + pending > total_frames:
-                raise ExportError("VIDEO_INVALID")
-            frames += pending
-            pending = 0
-            progress(frames, size)
-            expected = b"mfra" if frames == total_frames else b"moof"
-        else:
-            expected = {b"ftyp": b"moov", b"moov": b"moof", b"moof": b"mdat", b"mfra": None}[kind]
-    if frames != total_frames or expected not in (b"mfra", None):
+        expected = {b"ftyp": b"moov", b"moov": b"free", b"free": b"mdat", b"mdat": None}[kind]
+    if expected is not None or size != reported_size:
         raise ExportError("VIDEO_INTERRUPTED")
     return size
 
@@ -257,11 +253,11 @@ class Exports:
                 if job.status == "cancelling":
                     return
                 job.connection = conn.sock
-            request_render(conn, body, packet, diagnostics=True)
+            request_render(conn, body, packet, download=True)
             with conn.getresponse() as response:
                 if response.status != 200:
                     raise renderer_error(response)
-                if not response.chunked or response.getheader("Content-Type") != "video/mp4":
+                if not response.chunked or response.getheader("Content-Type") != EXPORT_TYPE:
                     raise ExportError("VIDEO_INVALID")
                 failure = ExportError("VIDEO_INTERRUPTED")
                 with tempfile.NamedTemporaryFile(delete=False) as out:

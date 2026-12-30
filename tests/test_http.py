@@ -13,11 +13,11 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from studio.adapters.live import Capture, fragments
+from studio.adapters.live import Capture, export_progress, fragments
 from studio.errors import Problem
 from studio.gift_transport import INTERNAL_PATH, SIGNATURE, signature
 from studio.http import MAX_BODY, Handler, Service, scene, warmup
-from studio.render_stream import ERROR_HEADER, error_frame
+from studio.render_stream import ERROR_HEADER, EXPORT_TYPE, error_frame, progress_frame
 from studio.wire import Snapshot, canonical
 
 from .test_staging import example
@@ -33,6 +33,23 @@ INDEX = box(b"mfra")
 
 
 class FragmentTest(unittest.TestCase):
+    def test_export_progress_survives_split_lines_and_excludes_the_final_size(self):
+        data = (
+            b"frame=1\ntotal_size=48\nprogress=continue\n"
+            b"frame=1\ntotal_size=48\nprogress=continue\n"
+            b"frame= 3\nfps=25.3\ntotal_size=1024\nprogress=continue\n"
+            b"frame=6\ntotal_size=2048\nprogress=end\n"
+        )
+        for step in (1, 7, len(data)):
+            blocks = (data[i : i + step] for i in range(0, len(data), step))
+            self.assertEqual(
+                list(export_progress(blocks, 6)), [progress_frame(1, 48), progress_frame(3, 1024)]
+            )
+        with self.assertRaises(Problem):
+            list(export_progress([data], 7))
+        with self.assertRaises(Problem):
+            list(export_progress([b"x" * 4097], 1))
+
     def test_fragment_boundaries_are_independent_of_pipe_reads(self):
         movie = INIT + CHUNK * 2 + INDEX
         for width in range(1, len(movie) + 1):
@@ -271,7 +288,8 @@ class WireTest(unittest.TestCase):
     def test_optional_error_record_is_sanitized_and_the_stream_remains_incomplete(self):
         problem = Problem("MOTION_MISSING", "private text", stage="verify", event="gift-2")
 
-        def render(raw, emit):
+        def render(raw, emit, *, download):
+            self.assertFalse(download)
             emit(INIT + CHUNK)
             raise problem
 
@@ -288,8 +306,24 @@ class WireTest(unittest.TestCase):
                 self.assertEqual(data, INIT + CHUNK + (error_frame(problem) if opt_in else b""))
                 self.assertNotIn(b"private", data)
 
+    def test_download_progress_and_file_are_opt_in(self):
+        def render(raw, emit, *, download):
+            self.assertTrue(download)
+            emit(progress_frame(2, 5))
+            emit(b"video")
+            return {"video": {"frames": 2}}
+
+        with patch.object(self.service, "render", side_effect=render):
+            result = self.send(
+                body=b"ok", headers={"Content-Type": "application/json", "Accept": EXPORT_TYPE}
+            )
+            self.assertEqual(result.status, 200)
+            self.assertEqual(result.getheader("Content-Type"), EXPORT_TYPE)
+            self.assertEqual(result.read(), progress_frame(2, 5) + b"video")
+
     def test_stream_and_failure_after_headers(self):
-        def render(raw, emit):
+        def render(raw, emit, *, download):
+            self.assertFalse(download)
             emit(INIT + CHUNK)
             if raw == b"fail":
                 raise Problem("VIDEO_INVALID", "Ошибка.", stage="verify")

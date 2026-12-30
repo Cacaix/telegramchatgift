@@ -32,6 +32,7 @@ FILES = {
     "/files.js": ("files.js", "text/javascript; charset=utf-8"),
     "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
+    "/keyboard-timeline.js": ("keyboard-timeline.js", "text/javascript; charset=utf-8"),
     "/emoji-picker.js": ("emoji-picker.js", "text/javascript; charset=utf-8"),
     "/gift-events.js": ("gift-events.js", "text/javascript; charset=utf-8"),
     "/gift-actions.json": (
@@ -84,19 +85,26 @@ def byte_range(value, size):
     return start, end
 
 
-def send_document(token, uid, stream, size, kind="mp4"):
+def send_to_chat(token, uid, stream, size, kind):
     """Send only to the requesting user's private chat, with a server-selected file type."""
     filename, mime = DOCUMENTS[kind]
+    video = kind == "mp4"
+    method, part = ("sendVideo", "video") if video else ("sendDocument", "document")
     boundary = secrets.token_hex(24)
+    options = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="supports_streaming"\r\n\r\ntrue\r\n'
+        if video
+        else ""
+    )
     header = (
         f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{uid}\r\n'
-        f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{filename}"\r\n'
+        f'{options}--{boundary}\r\nContent-Disposition: form-data; name="{part}"; filename="{filename}"\r\n'
         f"Content-Type: {mime}\r\n\r\n"
     ).encode()
     trailer = f"\r\n--{boundary}--\r\n".encode()
     conn = http.client.HTTPSConnection("api.telegram.org", timeout=90)
     try:
-        conn.putrequest("POST", f"/bot{token}/sendDocument")
+        conn.putrequest("POST", f"/bot{token}/{method}")
         conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
         conn.putheader("Content-Length", str(len(header) + size + len(trailer)))
         conn.endheaders(header)
@@ -528,7 +536,7 @@ class Handler(BaseHTTPRequestHandler):
             if size > MAX_DOCUMENT:
                 return 413, {"code": "DOCUMENT_LIMIT"}
             if not item.delivered:
-                result = send_document(self.server.token, uid, stream, size, kind)
+                result = send_to_chat(self.server.token, uid, stream, size, kind)
                 if result != "SENT":
                     return 502, {"code": result}
                 item.delivered = True

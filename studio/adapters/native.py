@@ -220,8 +220,22 @@ class NativeHost:
 
     def _encoder_args(self, video: Path | None, spec: dict, *, fifo: Path | None = None):
         width, height, fps = spec["width"], spec["height"], spec["fps"]
-        output = (
-            [
+        if video is not None:
+            # A seekable download gets a complete sample table and duration at
+            # the front. During a live capture stdout only carries progress.
+            output = ["-movflags", "+faststart", video]
+            if fifo is not None:
+                output[:0] = [
+                    "-nostats",
+                    "-stats_period",
+                    "0.25",
+                    "-progress",
+                    "pipe:1",
+                    "-g",
+                    str(fps * 2),
+                ]
+        else:
+            output = [
                 "-tune",
                 "zerolatency",
                 "-g",
@@ -236,9 +250,6 @@ class NativeHost:
                 "mp4",
                 "pipe:1",
             ]
-            if fifo is not None
-            else ["-movflags", "+faststart", video]
-        )
         return [
             self.guard,
             self.ffmpeg,

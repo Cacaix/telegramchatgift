@@ -42,6 +42,7 @@ class LiveHTTP(unittest.TestCase):
         self.wait_ready()
         for device, width, height, show, compatible in (
             ("iphone-se-3", 750, 1334, True, False),
+            ("social-9-16", 1080, 1920, True, False),
             ("iphone-16", 1179, 2556, False, False),
             ("iphone-16", 1180, 2556, True, True),
             ("iphone-17-pro-max", 1320, 2868, False, False),
@@ -270,6 +271,33 @@ class LiveHTTP(unittest.TestCase):
                     up = sum(space[i].get_flattened_data())
                     self.assertGreater(down - up, 20 * 48 * 20, f"No spacebar release at {i}")
                 self.assertEqual(changes | spaces, set(expected))
+
+    def test_keyboard_timeline_is_visible_only_in_the_scheduled_intervals(self):
+        if not self.wait_ready().get("liveKeyboard"):
+            self.skipTest("FlorisBoard is not installed")
+        doc = example("keyboard-timeline")
+        response = self.render(json.dumps(doc).encode())
+        self.assertEqual(response.status, 200)
+        video = response.read()
+        # The lower part of the space bar is a solid, light grey tile. Once the
+        # keyboard slides away, this strip belongs to the dark composer.
+        crop = self._gray_crop(video, 222, 48, 20, 280, 1470)
+
+        def mean(i):
+            return sum(crop[i].get_flattened_data()) / (48 * 20)
+
+        for i in (0, 18, 87, 95, 115, 135, 213, 221):
+            self.assertLess(mean(i), 51, i)
+        for i in (24, 30, 169, 186):
+            self.assertGreater(mean(i), 58, i)
+        # Multiple distinct intermediate frames, not an instantaneous cut.
+        for start in (18, 81, 135, 198):
+            self.assertGreaterEqual(len({round(mean(i)) for i in range(start, start + 7)}), 3)
+        doc["keyboard"]["keysPerSecond"] = 7
+        rejected = self.render(json.dumps(doc).encode())
+        self.assertEqual(rejected.status, 400)
+        problem = json.loads(rejected.read())
+        self.assertEqual((problem["code"], problem["eventId"]), ("DRAFT_UNDERSAMPLED", "here"))
 
     def _gray_crop(self, video, count, width, height, x, y):
         pixels = sp.run(

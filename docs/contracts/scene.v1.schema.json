@@ -41,7 +41,7 @@
         "profile": { "const": "android-xhdpi-dark-v1" },
         "device": {
           "enum": [
-            "original", "iphone-17-pro-max", "iphone-17-pro", "iphone-17",
+            "original", "social-9-16", "iphone-17-pro-max", "iphone-17-pro", "iphone-17",
             "iphone-16-pro-max", "iphone-16-pro", "iphone-16-plus", "iphone-16", "iphone-16e",
             "iphone-15-pro-max", "iphone-15-pro", "iphone-15-plus", "iphone-15",
             "iphone-14-pro-max", "iphone-14-pro", "iphone-14",
@@ -99,14 +99,32 @@
           "required": ["mode", "replyIds"],
           "properties": {
             "mode": { "const": "live" },
-            "replyIds": { "$ref": "#/$defs/replyIds" },
+            "replyIds": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+            "visibility": { "enum": ["always", "typing", "manual", "hidden"], "default": "always" },
+            "intervals": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["openMs", "closeMs"],
+                "properties": {
+                  "openMs": { "$ref": "#/$defs/time" },
+                  "closeMs": { "$ref": "#/$defs/time" }
+                }
+              }
+            },
             "keysPerSecond": { "$ref": "#/$defs/typingSpeed" },
             "replySpeeds": {
               "type": "object",
               "propertyNames": { "$ref": "#/$defs/id" },
               "additionalProperties": { "$ref": "#/$defs/typingSpeed" }
             }
-          }
+          },
+          "if": { "required": ["visibility"], "properties": { "visibility": { "const": "manual" } } },
+          "then": { "required": ["intervals"] },
+          "else": { "properties": { "intervals": false, "replyIds": { "minItems": 1 } } }
         }
       ]
     },

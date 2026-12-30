@@ -11,6 +11,10 @@ import {
   frameAt,
   giftFrame,
   loadEmoji,
+  keyboardLevel,
+  keyboardWindows,
+  manualWindows,
+  minimumTypingSpeed,
   planTyping,
   positionAt,
   setTyping,
@@ -260,7 +264,21 @@ test("fixed speeds reserve just enough whole frames at all export rates, includi
       scene.output.fps = fps;
       scene.events[0].atMs = 57;
       Object.assign(scene.events[1], { text: "👩🏿‍💻 👍🏽🇷🇺1️⃣", atMs: 307 });
-      const { scene: next, shift } = planTyping(scene, new Set(["reply"]), { keysPerSecond: rate });
+      const chosen = new Set(["reply"]);
+      const pace = { keysPerSecond: rate };
+      const rejected = planTyping(scene, chosen, pace);
+      assert.equal(rejected.blocked.length, 1);
+      assert.equal(rejected.shift, 0);
+      assert.deepEqual(rejected.scene.events, scene.events);
+      const gap = rejected.blocked[0].earliest - scene.events[1].atMs;
+      for (const row of scene.events.slice(1)) row.atMs += gap;
+      scene.output.durationMs += gap;
+      const { scene: next, shift, blocked } = planTyping(scene, chosen, pace);
+      assert.deepEqual(blocked, []);
+      assert.equal(shift, 0);
+      scene.events[1].atMs--;
+      assert.equal(planTyping(scene, chosen, pace).blocked.length, 1);
+      scene.events[1].atMs++;
       const [slot] = typingSlots(next);
       assert.equal(slot.span, Math.ceil((5 * fps) / rate));
       assert.equal(slot.reason, "");
@@ -281,17 +299,25 @@ test("fixed speeds reserve just enough whole frames at all export rates, includi
   }
 });
 
-test("editing a paced message requests a pause without losing speed, moving events or enabling excluded replies", () => {
+test("editing an overlong paced message is blocked without losing speed, moving events or enabling excluded replies", () => {
   const selected = new Set(["reply"]);
-  const { scene } = planTyping(example(), selected, { keysPerSecond: 4, replySpeeds: { reply: 9 } });
+  const source = example();
+  source.events[1].text = "Привет!";
+  const { scene } = planTyping(source, selected, { keysPerSecond: 4, replySpeeds: { reply: 9 } });
   const next = structuredClone(scene);
   next.events[1].text += " А можно ещё подробнее?";
   assert.equal(setTyping(next, scene), true);
   assert.deepEqual(next.keyboard, scene.keyboard);
   assert.equal(next.events[1].atMs, scene.events[1].atMs);
   const extended = planTyping(next, selected);
-  assert.ok(extended.shift > 0);
+  assert.equal(extended.shift, 0);
+  assert.deepEqual(
+    extended.blocked.map((s) => s.e.id),
+    ["reply"],
+  );
   assert.deepEqual(extended.scene.keyboard, scene.keyboard);
+  assert.deepEqual(extended.scene.events, next.events);
+  extended.scene.events[1].text = source.events[1].text;
   assert.equal(setTyping(extended.scene, next), false);
   assert.deepEqual(planTyping(next, new Set(["thanks"])).scene.keyboard, {
     mode: "live",
@@ -339,4 +365,121 @@ test("a requested pause over two minutes is exposed to the UI without mutating t
   const plan = planTyping(scene, new Set(["reply"]));
   assert.ok(plan.scene.output.durationMs > 120000);
   assert.equal(scene.output.durationMs, 120000);
+});
+
+const manualScene = () =>
+  JSON.parse(readFileSync(new URL("../docs/examples/keyboard-timeline.scene.json", import.meta.url)));
+test("manual keyboard transitions follow frame boundaries and the draft waits for send", () => {
+  const scene = manualScene();
+  const windows = keyboardWindows(scene);
+  assert.deepEqual(windows, [
+    { open: 18, full: 24, close: 81, end: 87 },
+    { open: 135, full: 141, close: 198, end: 204 },
+  ]);
+  for (const [sample, level] of [
+    [0, 0],
+    [18, 0],
+    [21, 0.5],
+    [24, 1],
+    [81, 1],
+    [84, 0.5],
+    [87, 0],
+    [135, 0],
+    [141, 1],
+    [204, 0],
+    [221, 0],
+  ])
+    assert.equal(keyboardLevel(windows, sample), level);
+  const steps = typingSteps(scene, true);
+  assert.equal(steps[0].down, 1433);
+  assert.equal(steps[4].key, "👋");
+  assert.ok(steps[4].at < 2700);
+  assert.equal(steps[5].at, 3200);
+  assert.equal(steps[5].text, "");
+  assert.equal(steps.at(-1).at, 6400);
+  const selected = new Set(scene.keyboard.replyIds);
+  assert.deepEqual(planTyping(scene, selected).scene, scene);
+  const idle = planTyping(scene, new Set()).scene;
+  assert.deepEqual(idle.keyboard.replyIds, []);
+  assert.deepEqual(keyboardWindows(idle), windows);
+  assert.deepEqual(typingSteps(idle), []);
+  assert.equal(idle.keyboard.replySpeeds, undefined);
+});
+
+test("per-message and global limits follow actual fully-open windows at 24, 30 and 60 fps", () => {
+  for (const fps of [24, 30, 60]) {
+    const scene = manualScene();
+    scene.output.fps = fps;
+    const kb = scene.keyboard,
+      selected = new Set(kb.replyIds);
+    const slots = typingSlots(scene);
+    assert.deepEqual(
+      slots.map((s) => s.minRate),
+      [3, 8],
+    );
+    assert.equal(minimumTypingSpeed(slots, selected, kb), 8);
+    assert.equal(minimumTypingSpeed(slots, new Set(["on-my-way"]), kb), 1);
+    assert.equal(minimumTypingSpeed(slots, selected, { replySpeeds: { here: 10 } }), 3);
+    const snapshot = structuredClone(scene);
+    for (let n = 1; n <= 12; n++) {
+      const plan = planTyping(scene, selected, { ...kb, keysPerSecond: n });
+      assert.equal(plan.shift, 0);
+      assert.deepEqual(
+        plan.blocked.map((s) => s.e.id),
+        n < 8 ? ["here"] : [],
+      );
+      assert.deepEqual(plan.scene.events, snapshot.events);
+      const per = planTyping(scene, selected, { ...kb, replySpeeds: { "on-my-way": n } });
+      assert.deepEqual(
+        per.blocked.map((s) => s.e.id),
+        n < 3 ? ["on-my-way"] : [],
+      );
+    }
+    assert.deepEqual(scene, snapshot);
+    kb.intervals[1].openMs = 6100;
+    delete kb.keysPerSecond;
+    const tooShort = planTyping(scene, selected);
+    assert.equal(tooShort.shift, 0);
+    assert.equal(tooShort.blocked[0].e.id, "here");
+    kb.intervals.pop();
+    assert.equal(typingSlots(scene)[1].minRate, Infinity);
+  }
+});
+
+test("automatic visibility merges rapid replies while hidden mode still types", () => {
+  const scene = manualScene();
+  delete scene.keyboard.intervals;
+  scene.keyboard.visibility = "typing";
+  assert.equal(keyboardWindows(scene).length, 2);
+  scene.events.splice(2, 1);
+  scene.events[2].atMs = 4500;
+  assert.equal(keyboardWindows(scene).length, 1);
+  const steps = typingSteps(scene);
+  scene.keyboard.visibility = "hidden";
+  assert.deepEqual(keyboardWindows(scene), []);
+  assert.deepEqual(typingSteps(scene), steps);
+  delete scene.keyboard.visibility;
+  assert.deepEqual(keyboardWindows(scene), [{ open: 0, full: 0, close: 222, end: 222 }]);
+});
+
+test("manual intervals reject overlap, out-of-bounds times, short openings and stale settings", () => {
+  const scene = manualScene();
+  const validate = (intervals, visibility = "manual") =>
+    manualWindows({ visibility, intervals }, scene.output);
+  const entry = { openMs: 600, closeMs: 2700 };
+  for (const intervals of [
+    [],
+    [null],
+    Array(201).fill(entry),
+    [{ ...entry, openMs: -1 }],
+    [{ ...entry, closeMs: 7500 }],
+    [{ ...entry, closeMs: 800 }],
+    [{ ...entry, closeMs: 650 }],
+    [entry, entry],
+    [entry, { openMs: 2700, closeMs: 3500 }],
+    [{ ...entry, extra: 1 }],
+  ])
+    assert.throws(() => validate(intervals));
+  assert.throws(() => validate([entry], "hidden"));
+  assert.deepEqual(validate([{ openMs: 0, closeMs: 7400 }]), [{ open: 0, full: 0, close: 222 }]);
 });

@@ -73,7 +73,7 @@ final class LiveKeyboardInput implements AutoCloseable {
         }
     }
 
-    void draw(Canvas canvas, int frame, int keyboardTop, int width, int height) {
+    void draw(Canvas canvas, int frame, int keyboardTop, int width, int height, int barHeight) {
         int index = count - 1;
         if (frame < release) {
             // Always show the actual key, even if the slot is too short for the modifier keys.
@@ -87,12 +87,16 @@ final class LiveKeyboardInput implements AutoCloseable {
         int bottom = keyboardTop + height(width);
         int overlap = Math.round(OVERLAP * width / (float) WIDTH);
         bounds.set(0, keyboardTop - overlap, width, bottom);
-        canvas.drawRect(0, bottom, width, height, background);
+        // Slide the native layer underneath the fixed navigation bar without stretching keys.
+        canvas.drawRect(0, height - barHeight, width, height, background);
+        int save = canvas.save();
+        canvas.clipRect(0, 0, width, height - barHeight);
         canvas.drawBitmap(layer, null, bounds, filter);
+        canvas.restoreToCount(save);
     }
 
-    int finish() throws IOException {
-        if (commits == 0 || commits != visiblePresses || input.readInt() != -1)
+    int finish(boolean hidden) throws IOException {
+        if (visiblePresses != (hidden ? 0 : commits) || input.readInt() != -1)
             throw new IOException("Incomplete keyboard stream");
         return commits;
     }

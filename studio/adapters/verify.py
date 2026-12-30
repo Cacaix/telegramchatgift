@@ -63,7 +63,7 @@ def check_label(frame, ref, index, *, visible, legacy, presence):
     return 0
 
 
-def check_stream(probe, plan):
+def check_stream(probe, plan, *, indexed=False):
     try:
         tracks = probe["streams"]
         video = tracks[0]
@@ -81,6 +81,17 @@ def check_stream(probe, plan):
             and "mp4" in probe["format"]["format_name"].split(",")
             and abs(duration - expected) <= Fraction(1, fps)
         )
+        if indexed:
+            # Fragmented MP4 can decode perfectly while its initial sample table
+            # reports zero frames. Check metadata independently of the decode pass.
+            ok = (
+                ok
+                and int(video["nb_frames"]) == plan["frameCount"]
+                and Fraction(video["start_time"]) == 0
+                and abs(Fraction(video["duration"]) - expected) <= Fraction(1, 1000)
+                and video["codec_tag_string"] == "avc1"
+                and video["pix_fmt"] == ("yuv444p" if output["width"] % 2 else "yuv420p")
+            )
     except (KeyError, TypeError, IndexError, ValueError, ZeroDivisionError):
         ok = False
     if not ok:
@@ -118,11 +129,25 @@ def check_observations(stats: dict, snapshot: Snapshot):
         (e["id"], e["localRowId"], e["firstFrame"], e["outgoing"], e["component"]) for e in stats["events"]
     ]
     drafts = [{"atMs": d["atMs"], "cursorUtf16": d["cursorUtf16"]} for d in plan["draftChanges"]]
-    if plan["keyboard"]["mode"] == "live" and (
-        stats.get("imeCommits") != sum("pressFrame" in d for d in plan["draftChanges"])
-        or stats.get("keyboardTop") != height - (width * 505 + 360) // 720 - 48
-    ):
-        fail("FlorisBoard не подтвердила нажатия и ввод в поле Telegram.")
+    if plan["keyboard"]["mode"] == "live":
+        track = plan.get("keyboardInsets", [])
+        observed = stats.get("keyboardInsets", [])
+        if len(observed) != len(track):
+            fail("Не все движения клавиатуры попали в видео.")
+        for step, actual_inset in zip(track, observed, strict=True):
+            top = height - 48 - step["height"]
+            if (
+                actual_inset.get("frame") != step["frame"]
+                or actual_inset.get("height") != step["height"]
+                or not top - 48 <= actual_inset.get("composerBottom", 0) <= top
+            ):
+                fail("Поле ввода не совпало с положением клавиатуры.")
+        final_height = track[-1]["height"] if track else (width * 505 + 360) // 720
+        if (
+            stats.get("imeCommits") != sum("pressFrame" in d for d in plan["draftChanges"])
+            or stats.get("keyboardTop") != height - final_height - 48
+        ):
+            fail("FlorisBoard не подтвердила нажатия и ввод в поле Telegram.")
     media = [{k: a[k] for k in ("ref", "kind", "files")} for a in plan["assets"]]
     if (
         expected != actual
@@ -287,7 +312,16 @@ class OutputVerifier:
     def __init__(self, host):
         self.host = host
 
-    def verify(self, folder: Path, snapshot: Snapshot, observations: dict, lease: int, *, contact=True):
+    def verify(
+        self,
+        folder: Path,
+        snapshot: Snapshot,
+        observations: dict,
+        lease: int,
+        *,
+        contact=True,
+        indexed=False,
+    ):
         folder = folder.resolve()
         plan = snapshot.read()
         file = folder / "video.mp4"
@@ -322,7 +356,7 @@ class OutputVerifier:
                 check=True,
                 pass_fds=(lease,),
             )
-            video = check_stream(json.loads(probe.stdout), plan)
+            video = check_stream(json.loads(probe.stdout), plan, indexed=indexed)
             goals = _contact_indices(plan)
             columns = min(len(goals), 4)
             thumb = round(216 * height / width)

@@ -16,6 +16,7 @@ class Device(NamedTuple):
 
 DEVICES = {
     "original": Device("Исходный", 720, 1600),
+    "social-9-16": Device("Для соцсетей · 9:16", 1080, 1920),
     "iphone-17-pro-max": Device("iPhone 17 Pro Max", 1320, 2868),
     "iphone-17-pro": Device("iPhone 17 Pro", 1206, 2622),
     "iphone-17": Device("iPhone 17", 1206, 2622),

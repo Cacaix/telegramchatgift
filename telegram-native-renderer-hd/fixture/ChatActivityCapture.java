@@ -80,8 +80,8 @@ final class ChatActivityCapture {
     private final Map<Integer, RecordingGiftInput> materials = new HashMap<>();
     private final JSONArray drafts = new JSONArray();
     private final int[] motion;
-    private final int keyboardTop;
-    private final int composerBottom;
+    private int keyboardTop, composerBottom, nextInset;
+    private final JSONArray keyboardInsets = new JSONArray();
     private final int[] coordinates = new int[2];
     private final int[] origin = new int[2];
     private final String rawFormat = StreamingNativeCapture.detectRawPixelFormat();
@@ -177,6 +177,10 @@ final class ChatActivityCapture {
                         plan.root, plan.keyboardManifest, plan.layoutWidth, plan.layoutHeight, SYSTEM_BAR);
         int inset = plan.liveKeyboard ? LiveKeyboardInput.height(plan.layoutWidth) + SYSTEM_BAR :
                 keyboard == null ? 0 : keyboard.openInset;
+        if (!plan.keyboardInsets.isEmpty()) {
+            int height = plan.keyboardInsets.get(0).height();
+            inset = height == 0 ? 0 : height + SYSTEM_BAR;
+        }
         keyboardTop = plan.layoutHeight - Math.max(SYSTEM_BAR, inset);
         prepareEmoji(plan);
         for (var row : plan.rows)
@@ -229,20 +233,7 @@ final class ChatActivityCapture {
         // Finish the fragment entrance before the first media frame. The
         // following advances simulated Android time without sleeping.
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
-        var insets =
-                new WindowInsetsCompat.Builder()
-                        .setInsets(
-                                WindowInsetsCompat.Type.navigationBars(),
-                                Insets.of(0, 0, 0, SYSTEM_BAR))
-                        .setInsets(
-                                WindowInsetsCompat.Type.statusBars(),
-                                Insets.of(0, SYSTEM_BAR, 0, 0))
-                        .setInsets(
-                                WindowInsetsCompat.Type.ime(),
-                                Insets.of(0, 0, 0, inset))
-                        .setVisible(WindowInsetsCompat.Type.ime(), inset > 0)
-                        .build();
-        ViewCompat.dispatchApplyWindowInsets(screen, insets);
+        applyInsets(inset);
         layout();
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
         mark();
@@ -277,6 +268,36 @@ final class ChatActivityCapture {
                 || list.getAdapter().getItemCount() != 0)
             throw new IllegalStateException("Invalid initial chat layout");
         live = plan.liveKeyboard ? new LiveKeyboardInput(output.resolve("keyboard"), composer.getEditField()) : null;
+    }
+
+    private void applyInsets(int inset) {
+        var insets =
+                new WindowInsetsCompat.Builder()
+                        .setInsets(
+                                WindowInsetsCompat.Type.navigationBars(),
+                                Insets.of(0, 0, 0, SYSTEM_BAR))
+                        .setInsets(
+                                WindowInsetsCompat.Type.statusBars(),
+                                Insets.of(0, SYSTEM_BAR, 0, 0))
+                        .setInsets(
+                                WindowInsetsCompat.Type.ime(),
+                                Insets.of(0, 0, 0, inset))
+                        .setVisible(WindowInsetsCompat.Type.ime(), inset > 0)
+                        .build();
+        ViewCompat.dispatchApplyWindowInsets(screen, insets);
+    }
+
+    private boolean updateKeyboard(int frame) {
+        if (nextInset >= plan.keyboardInsets.size()) return false;
+        var step = plan.keyboardInsets.get(nextInset);
+        if (step.frame() != frame) return false;
+        nextInset++;
+        if (frame > 0) {
+            keyboardTop = plan.layoutHeight - SYSTEM_BAR - step.height();
+            applyInsets(step.height() == 0 ? 0 : SYSTEM_BAR + step.height());
+            layout();
+        }
+        return true;
     }
 
     private FireworksOverlay findFireworks() {
@@ -361,7 +382,12 @@ final class ChatActivityCapture {
     private void updateDraft(long ms, int frame) throws Exception {
         if (live != null && nextDraft < plan.drafts.size()) {
             var upcoming = plan.drafts.get(nextDraft);
-            if (upcoming.pressFrame() == frame) live.press(upcoming, plan.fps);
+            if (upcoming.pressFrame() == frame) {
+                if (!plan.hiddenKeyboard && keyboardTop != plan.layoutHeight - SYSTEM_BAR
+                        - LiveKeyboardInput.height(plan.layoutWidth))
+                    throw new IllegalStateException("Key pressed before keyboard opened");
+                live.press(upcoming, plan.fps);
+            }
         }
         while (nextDraft < plan.drafts.size() && plan.drafts.get(nextDraft).at() <= ms) {
             var draft = plan.drafts.get(nextDraft++);
@@ -441,6 +467,7 @@ final class ChatActivityCapture {
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             clock = ms;
         }
+        boolean insetChanged = updateKeyboard(n);
         updateDraft(ms, n);
         if (nextRow < plan.rows.size() && plan.rows.get(nextRow).firstFrame() == n) arrive(n);
         long from = nextRow < plan.rows.size() ? plan.rows.get(nextRow).typingFrom() : -1;
@@ -468,12 +495,19 @@ final class ChatActivityCapture {
             }
         }
         constrainConversation();
+        if (insetChanged) {
+            composerBottom = conversationBottom + composer.getHeight();
+            keyboardInsets.put(new JSONObject().put("frame", n)
+                    .put("height", plan.layoutHeight - SYSTEM_BAR - keyboardTop)
+                    .put("composerBottom", composerBottom));
+        }
         int save = canvas.save();
         screen.draw(canvas);
         canvas.restoreToCount(save);
         if (typingSince >= 0) drawTyping(ms - typingSince);
         if (keyboard != null) keyboard.draw(canvas, ms, plan.offset);
-        if (live != null) live.draw(canvas, n, keyboardTop, plan.layoutWidth, plan.layoutHeight);
+        if (live != null && keyboardTop < plan.layoutHeight - SYSTEM_BAR)
+            live.draw(canvas, n, keyboardTop, plan.layoutWidth, plan.layoutHeight, SYSTEM_BAR);
         if (stagingLabel != null) {
             int center = plan.layoutWidth / 2;
             canvas.drawRoundRect(center - 112, 4, center + 112, 44, 20, 20, stagingBackground);
@@ -564,7 +598,8 @@ final class ChatActivityCapture {
             }
         }
         long done = System.nanoTime();
-        if (nextRow != plan.rows.size() || nextDraft != plan.drafts.size())
+        if (nextRow != plan.rows.size() || nextDraft != plan.drafts.size()
+                || nextInset != plan.keyboardInsets.size())
             throw new IllegalStateException("Incomplete native timeline");
         JSONArray samples = new JSONArray();
         for (int count : motion) {
@@ -585,7 +620,8 @@ final class ChatActivityCapture {
                         .put("assets", plan.media)
                         .put("gifts", gifts)
                         .put("drafts", drafts)
-                        .put("imeCommits", live == null ? 0 : live.finish())
+                        .put("imeCommits", live == null ? 0 : live.finish(plan.hiddenKeyboard))
+                        .put("keyboardInsets", keyboardInsets)
                         .put("initializationMs", (ready - start) / 1000000)
                         .put("captureMs", (done - ready) / 1000000)
                         .put("screen", chat.getClass().getName())

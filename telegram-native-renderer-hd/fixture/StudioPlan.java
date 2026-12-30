@@ -36,9 +36,11 @@ final class StudioPlan {
         }
     }
     record Draft(long at, String text, int pressFrame) {}
+    record KeyboardInset(int frame, int height) {}
 
     final List<Row> rows = new ArrayList<>();
     final List<Draft> drafts = new ArrayList<>();
+    final List<KeyboardInset> keyboardInsets = new ArrayList<>();
     final Map<Integer, GiftTrack> gifts = new HashMap<>();
     private final Map<String,String> manifests = new HashMap<>();
     final Path root;
@@ -46,7 +48,7 @@ final class StudioPlan {
     final int fps, frameCount, offset, enterMs, width, height, layoutWidth, layoutHeight;
     final int minMotionSamples;
     final long durationMs;
-    final boolean liveKeyboard, showLabel, autoTyping;
+    final boolean liveKeyboard, hiddenKeyboard, showLabel, autoTyping;
     final JSONArray observed = new JSONArray();
     final JSONArray media = new JSONArray();
 
@@ -130,6 +132,21 @@ final class StudioPlan {
         };
         JSONObject kb = plan.getJSONObject("keyboard");
         liveKeyboard = "live".equals(kb.getString("mode"));
+        hiddenKeyboard = "hidden".equals(kb.optString("visibility"));
+        JSONArray insets = plan.optJSONArray("keyboardInsets");
+        if (insets != null) {
+            require(liveKeyboard && insets.length() > 0, "Invalid IME track");
+            int last = -1;
+            for (int i = 0; i < insets.length(); i++) {
+                JSONObject step = insets.getJSONObject(i);
+                int frame = step.getInt("frame"), visible = step.getInt("height");
+                require((i == 0 ? frame == 0 : frame > last) && frame < frameCount
+                        && visible >= 0 && visible <= LiveKeyboardInput.height(layoutWidth)
+                        && (!hiddenKeyboard || visible == 0), "Invalid IME inset");
+                keyboardInsets.add(new KeyboardInset(frame, visible));
+                last = frame;
+            }
+        }
         keyboardManifest = kb.has("asset") ? manifest(kb.getString("asset")) : "";
         offset = kb.optInt("offsetMs", 0);
         JSONArray changes = plan.getJSONArray("draftChanges");

@@ -113,8 +113,77 @@ def _bindings(scene: dict) -> list[tuple[int, dict]]:
     return result
 
 
-def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
-    """Reserve a visible down and release per grapheme before the original send frame."""
+# Frame ranges are [start of opening, fully open, start of closing). The editor
+# uses the same discrete clock, including the first fully visible key press.
+def _manual_windows(scene: dict) -> list[tuple[int, int, int]]:
+    fps = scene["output"]["fps"]
+    duration = scene["output"]["durationMs"]
+    transition = first_frame(200, fps)
+    windows = []
+    for i, interval in enumerate(scene["keyboard"].get("intervals", [])):
+        opening = first_frame(interval["openMs"], fps)
+        full = opening + transition if opening else 0
+        closing = first_frame(interval["closeMs"], fps)
+        if (windows and opening <= windows[-1][2]) or closing <= full or interval["closeMs"] > duration:
+            raise Problem(
+                "INVALID_TIMELINE",
+                "Проверьте границы показа клавиатуры и оставьте время на её открытие.",
+                field=f"/keyboard/intervals/{i}",
+            )
+        windows.append((opening, full, closing))
+    return windows
+
+
+def _keyboard_motion(scene: dict, drafts: list[dict], windows: list, width: int) -> list[dict]:
+    """Sparse native IME heights. Only changes during the 200 ms slides need storage."""
+    mode = scene["keyboard"].get("visibility", "always")
+    if mode == "always":
+        return []
+    fps = scene["output"]["fps"]
+    count = first_frame(scene["output"]["durationMs"], fps)
+    slide = first_frame(200, fps)
+    height = (width * 505 + 360) // 720
+    if mode == "typing":
+        windows = []
+        first = None
+        for change in drafts:
+            if change["text"]:
+                if first is None:
+                    first = change["pressFrame"]
+                continue
+            close = first_frame(change["atMs"], fps)
+            if windows and first - windows[-1][2] <= 2 * slide:
+                # A quick follow-up should not trigger a hide/show flicker.
+                windows[-1] = (*windows[-1][:2], close)
+            else:
+                windows.append((max(0, first - slide), first if first >= slide else 0, close))
+            first = None
+
+    def ease(n: int, total: int) -> int:
+        # Smoothstep with integer rounding, including both endpoints.
+        return (2 * height * n**2 * (3 * total - 2 * n) + total**3) // (2 * total**3)
+
+    levels = {0: 0}
+    for i, (opening, full, closing) in enumerate(windows):
+        for frame in range(opening, full):
+            levels[frame] = ease(frame - opening, full - opening)
+        levels[full] = height
+        if closing >= count:
+            continue
+        next_open = windows[i + 1][0] if i + 1 < len(windows) else count - 1
+        end = min(closing + slide, next_open)
+        for frame in range(closing, end):
+            levels[frame] = ease(end - frame, end - closing)
+        levels[end] = 0
+    track = []
+    for frame, value in levels.items():
+        if not track or track[-1]["height"] != value:
+            track.append({"frame": frame, "height": value})
+    return track
+
+
+def _live_keyboard(scene: dict, emoji: frozenset[str], windows: list) -> list[dict]:
+    """Keep the original send frame, even when the keyboard closes before sending."""
     fps = scene["output"]["fps"]
     keyboard = scene["keyboard"]
     overrides = keyboard.get("replySpeeds", {})
@@ -147,8 +216,23 @@ def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
         else:
             target = first_frame(180 * len(keys) + 160, fps)
             minimum = 2 * len(keys)
-        start = max(previous + 1, send - target)
-        span = send - start
+        available_from, until = previous + 1, send
+        if windows:
+            # Use the last open interval between the previous event and this reply.
+            # When closed early, the completed text waits in the composer until send.
+            for _, full, closing in reversed(windows):
+                if max(available_from, full) < min(send, closing):
+                    available_from, until = max(available_from, full), min(send, closing)
+                    break
+            else:
+                raise Problem(
+                    "DRAFT_UNDERSAMPLED",
+                    "Откройте клавиатуру между предыдущим событием и отправкой сообщения.",
+                    field="/keyboard/intervals",
+                    event=row["id"],
+                )
+        start = max(available_from, until - target)
+        span = until - start
         if span < minimum:
             raise Problem(
                 "DRAFT_UNDERSAMPLED",
@@ -180,12 +264,14 @@ def _live_keyboard(scene: dict, emoji: frozenset[str]) -> list[dict]:
     return changes
 
 
-def _keyboard(scene: dict, asset: dict | None, emoji: frozenset[str]) -> tuple[list[dict], list[dict]]:
+def _keyboard(
+    scene: dict, asset: dict | None, emoji: frozenset[str], windows: list
+) -> tuple[list[dict], list[dict]]:
     kb = scene["keyboard"]
     if kb["mode"] == "off":
         return [], []
     if kb["mode"] == "live":
-        return _live_keyboard(scene, emoji), []
+        return _live_keyboard(scene, emoji, windows), []
     fps = scene["output"]["fps"]
     metadata = asset["metadata"]
     bindings = _bindings(scene)
@@ -313,12 +399,15 @@ def compile_plan(
     scene = revision.read()
     assets = bundle.read()["assets"]
     by_ref = {a["ref"]: a for a in assets}
-    drafts, samples = _keyboard(scene, by_ref.get(scene["keyboard"].get("asset")), emoji)
+    keyboard = scene["keyboard"]
+    windows = _manual_windows(scene)
+    drafts, samples = _keyboard(scene, by_ref.get(keyboard.get("asset")), emoji, windows)
     output = scene["output"]
     fps = output["fps"]
     device = DEVICES[output.get("device", "original")].for_export(output.get("evenWidth", False))
     show_label = output.get("showLabel", True)
-    width, height = viewport(device, scene["keyboard"]["mode"])
+    width, height = viewport(device, "off" if keyboard.get("visibility") == "hidden" else keyboard["mode"])
+    keyboard_motion = _keyboard_motion(scene, drafts, windows, width)
     events = [
         {**e, "localRowId": i + 1, "firstFrame": first_frame(e["atMs"], fps)}
         for i, e in enumerate(scene["events"])
@@ -362,7 +451,8 @@ def compile_plan(
             "frameCount": first_frame(output["durationMs"], fps),
             "enterMs": ENTER_MS,
             "events": events,
-            "keyboard": scene["keyboard"],
+            "keyboard": keyboard,
+            **({"keyboardInsets": keyboard_motion} if keyboard_motion else {}),
             "draftChanges": drafts,
             "keyboardFrames": samples,
             "assets": assets,

@@ -75,6 +75,15 @@ class MiniAppLive(unittest.TestCase):
                 self.fail("Background export timed out")
             data = self.request(urlsplit(job["downloadUrl"]).path, authorize=False).read()
             self.assertEqual(len(data), job["bytes"])
+            names = []
+            offset = 0
+            while offset < len(data):
+                size = int.from_bytes(data[offset : offset + 4], "big")
+                self.assertGreaterEqual(size, 8)
+                names.append(data[offset + 4 : offset + 8])
+                offset += size
+            self.assertEqual(offset, len(data))
+            self.assertEqual([n for n in names if n != b"free"], [b"ftyp", b"moov", b"mdat"])
             self.assertEqual(job["frames"], job["totalFrames"])
             decoded = subprocess.run(
                 [
@@ -85,7 +94,7 @@ class MiniAppLive(unittest.TestCase):
                     "-select_streams",
                     "v",
                     "-show_entries",
-                    "stream=nb_read_frames",
+                    "stream=nb_frames,nb_read_frames",
                     "-of",
                     "csv=p=0",
                     "pipe:0",
@@ -95,7 +104,7 @@ class MiniAppLive(unittest.TestCase):
                 timeout=90,
                 check=True,
             )
-            self.assertEqual(int(decoded.stdout), job["frames"])
+            self.assertEqual(list(map(int, decoded.stdout.strip().split(b","))), [job["frames"]] * 2)
             self.assertEqual(job["frames"], scene["output"]["durationMs"] * 24 // 1000)
             if name == "live-gift":
                 self.check_scrolled_header(data, 24)
