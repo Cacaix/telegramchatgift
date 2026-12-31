@@ -1,6 +1,7 @@
 **
 !miniapp/*.py
 !miniapp/static/**
+!studio/avatar.py
 !studio/errors.py
 !studio/wire.py
 !studio/gift_transport.py

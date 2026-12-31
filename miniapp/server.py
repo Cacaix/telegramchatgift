@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import tempfile
 import threading
 import time
@@ -15,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+from miniapp.avatars import AvatarError, Avatars
 from miniapp.exports import Exports, request_render
 from miniapp.telegram_gifts import NFT, GiftError, TelegramGifts
 from miniapp.telegram_gifts import item as gift_item
@@ -31,6 +33,7 @@ FILES = {
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     "/files.js": ("files.js", "text/javascript; charset=utf-8"),
     "/scene-gifts.js": ("scene-gifts.js", "text/javascript; charset=utf-8"),
+    "/scene-avatars.js": ("scene-avatars.js", "text/javascript; charset=utf-8"),
     "/videos.js": ("videos.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/keyboard-timeline.js": ("keyboard-timeline.js", "text/javascript; charset=utf-8"),
@@ -255,7 +258,17 @@ class Gateway(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address, api, catalog, token="", url="", allowed=(), prefix="", index=None, imports=None
+        self,
+        address,
+        api,
+        catalog,
+        token="",
+        url="",
+        allowed=(),
+        prefix="",
+        index=None,
+        imports=None,
+        avatars=None,
     ):
         if bool(token) != bool(url) or (allowed and not token):
             raise ValueError("Set both MINIAPP_URL and MINIAPP_BOT_TOKEN for Telegram mode")
@@ -270,6 +283,7 @@ class Gateway(ThreadingHTTPServer):
             self.index = snapshot["gifts"]
         self.token, self.allowed = token, set(allowed)
         self.imports = imports if token else None
+        self.avatars = avatars if token else None
         self.catalog = Path(catalog)
         self.api = urlsplit(api)
         if self.api.scheme != "http" or not self.api.hostname or self.api.path not in ("", "/"):
@@ -591,6 +605,7 @@ class Handler(BaseHTTPRequestHandler):
                         "user": uid,
                         "gifts": gifts,
                         "telegramGifts": bool(imports),
+                        "avatarCodes": self.server.avatars is not None,
                         "devices": [{"id": key, **device._asdict()} for key, device in DEVICES.items()],
                         "fps": FPS,
                     },
@@ -628,6 +643,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         imports = self.server.imports
         importing = self.path == "/app/telegram-gifts" and imports is not None
+        photos = self.path == "/app/avatars" and self.server.avatars is not None
         saving = self.path == "/app/scene-file" and self.server.token
         sending = (
             {"/app/send-video": "mp4", "/app/send-scene": "json"}.get(self.path)
@@ -636,7 +652,9 @@ class Handler(BaseHTTPRequestHandler):
         )
         exporting = self.path == "/app/exports"
         cancelling = CANCEL.fullmatch(self.path)
-        if self.path != "/app/render" and not any((exporting, cancelling, importing, sending, saving)):
+        if self.path != "/app/render" and not any(
+            (exporting, cancelling, importing, photos, sending, saving)
+        ):
             return self.reply(404, {"code": "NOT_FOUND"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"code": "CONTENT_TYPE"})
@@ -658,6 +676,13 @@ class Handler(BaseHTTPRequestHandler):
             if not status:
                 return self.reply(404, {"code": "NOT_FOUND"})
             return self.reply(200, status)
+        if photos:
+            try:
+                return self.reply(200, self.server.avatars.exchange(uid, parse(body)))
+            except Problem:
+                return self.reply(400, {"code": "AVATAR_INVALID"})
+            except AvatarError as exc:
+                return self.reply(exc.status, {"code": exc.code})
         if saving:
             return self.save_scene(uid, body)
         if sending:
@@ -768,6 +793,12 @@ def main():
     token = os.getenv("MINIAPP_BOT_TOKEN", "").strip()
     key = os.getenv("STUDIO_BRIDGE_KEY", "")
     directory = os.getenv("MINIAPP_IMPORTS", "/tmp/telegram-gifts")
+    avatars = None
+    if token:
+        try:
+            avatars = Avatars(os.getenv("MINIAPP_AVATARS") or Path(directory) / "avatars")
+        except (OSError, sqlite3.Error):
+            print("Avatar storage unavailable. Scene backups will embed photos.")
     with Gateway(
         (os.getenv("MINIAPP_BIND", "127.0.0.1"), 8081),
         os.getenv("STUDIO_API", "http://127.0.0.1:8080"),
@@ -778,6 +809,7 @@ def main():
         prefix=os.getenv("MINIAPP_PATH", ""),
         index=os.getenv("MINIAPP_GIFT_INDEX"),
         imports=TelegramGifts(token, key, directory) if token and key else None,
+        avatars=avatars,
     ) as server:
         print("Mini App ready:", "Telegram" if server.token else "localhost only")
         server.serve_forever()

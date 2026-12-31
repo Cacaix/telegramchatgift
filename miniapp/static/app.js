@@ -30,6 +30,7 @@ import { errorText, request, tg } from "./api.js";
 import { createVideoPanel } from "./videos.js";
 import { saveScene, SCENE_LIMIT } from "./files.js";
 import { resolveSceneGifts } from "./scene-gifts.js";
+import { isPhoto, restoreAvatars } from "./scene-avatars.js";
 document.querySelectorAll("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
 const prettyDate = (s) =>
@@ -59,6 +60,7 @@ const sheet = $("#sheet"),
   main = $("main");
 let telegramGifts = false;
 let telegramSession = false;
+let avatarCodes = false;
 let liveAvailable = false;
 let emojiGroups, devices, frameRates, giftRules;
 let previewDrafts = [];
@@ -421,13 +423,7 @@ function validate(s, catalog = gifts) {
   for (const p of s.participants) {
     if ("status" in p && (!p.status || !statuses.has(p.status)))
       throw new Error("Выберите статус из списка.");
-    if (
-      "avatar" in p &&
-      (typeof p.avatar !== "string" ||
-        p.avatar.length > 174787 ||
-        !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(p.avatar))
-    )
-      throw new Error("Выберите фото заново.");
+    if ("avatar" in p && !isPhoto(p.avatar)) throw new Error("Выберите фото заново.");
   }
   if (
     new Set(
@@ -1448,7 +1444,7 @@ function more() {
       "list-action",
       () => {
         modal("Сохранить JSON", more);
-        saveScene(draft, telegramSession, content, gifts);
+        saveScene(draft, telegramSession, content, gifts, avatarCodes);
       },
       "download",
     ),
@@ -1586,7 +1582,9 @@ $("#zoom").onclick = $("#mobileZoom").onclick = zoom;
 $("#import").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
-  if (!file) return;
+  if (file) importScene(file);
+};
+async function importScene(file, fallback) {
   modal("Загрузить JSON", more);
   importing = new AbortController();
   const { signal } = importing;
@@ -1595,8 +1593,24 @@ $("#import").onchange = async (e) => {
   content.append(status);
   try {
     if (file.size > SCENE_LIMIT) throw new Error("Выберите JSON размером до 1 МБ.");
-    const doc = JSON.parse(await file.text());
-    if (signal.aborted) return;
+    let doc = fallback;
+    if (!doc) {
+      const parsed = JSON.parse(await file.text());
+      if (signal.aborted) return;
+      status.textContent = "Проверяем фото…";
+      const restored = await restoreAvatars(parsed, avatarCodes, signal);
+      if (signal.aborted) return;
+      doc = restored.scene;
+      if (restored.warning) {
+        status.textContent = restored.warning;
+        content.append(
+          button("Повторить", "primary", () => importScene(file)),
+          button("Продолжить с инициалами", "secondary", () => importScene(file, doc)),
+          button("Выбрать другой JSON", "list-action", () => $("#import").click(), "upload"),
+        );
+        return;
+      }
+    }
     const { scene, catalog } = await resolveSceneGifts(doc, gifts, {
       validate,
       load: telegramGifts ? loadTelegramGift : null,
@@ -1619,7 +1633,7 @@ $("#import").onchange = async (e) => {
     );
     content.append(button("Выбрать JSON", "primary", () => $("#import").click(), "upload"));
   }
-};
+}
 document.addEventListener("keydown", (e) => {
   if (sheet.open || !draft) return;
   if (e.key === "Escape" && document.body.classList.contains("zoomed")) zoom();
@@ -1652,6 +1666,7 @@ async function start() {
     emojiGroups = emoji;
     telegramGifts = data.telegramGifts === true;
     telegramSession = data.user !== "local";
+    avatarCodes = telegramSession && data.avatarCodes === true;
     gifts = new Map(data.gifts.map((item) => [item.asset, item]));
     storeKey = "chat-studio.v1." + data.user;
     draft = example();

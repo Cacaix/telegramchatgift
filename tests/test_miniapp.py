@@ -15,8 +15,10 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
+from miniapp.avatars import Avatars
 from miniapp.bot import launch, main
 from miniapp.server import Gateway, Handler, preview_palette, public_origin, verify_init
+from tests.test_avatars import photo
 
 TOKEN = "fixture-only"
 SITE = "https://studio.example.org"
@@ -139,6 +141,7 @@ class MiniAppTests(unittest.TestCase):
                 "/videos.js",
                 "/files.js",
                 "/scene-gifts.js",
+                "/scene-avatars.js",
                 "/timeline.js",
                 "/keyboard-timeline.js",
                 "/scene-tools.js",
@@ -491,6 +494,47 @@ class MiniAppTests(unittest.TestCase):
         self.assertEqual(file["expiresIn"], 600)
         self.assertRegex(file["downloadUrl"], re.escape(SITE) + r"/downloads/[a-f0-9]{48}\.json$")
         return urlsplit(file["downloadUrl"]).path
+
+    def test_avatar_endpoint_requires_telegram_owner_and_never_uses_public_downloads(self):
+        path = "/app/avatars"
+        photos = {"photos": [photo()]}
+        body = json.dumps(photos)
+        self.assertEqual(self.request(path, body).status, 404)
+        self.gateway.avatars = Avatars(self.root / "private")
+        self.assertTrue(json.loads(self.request("/app/catalog").read())["avatarCodes"])
+        self.assertEqual(self.request(path, body, auth=False).status, 401)
+        self.assertEqual(self.request(path, body, Origin="https://else.invalid").status, 403)
+        self.assertEqual(self.request(path, body, Authorization="tma " + signed(26)).status, 403)
+        self.assertEqual(self.request(path, body, **{"Content-Type": "text/plain"}).status, 415)
+        self.assertEqual(self.request(path, '{"photos":[],"photos":[]}').status, 400)
+        self.assertEqual(self.request(path, '{"codes":["hello"]}').status, 400)
+        created = self.request(path, body)
+        self.assertEqual(created.status, 200)
+        self.assertEqual(created.getheader("Cache-Control"), "no-store")
+        codes = created.read()
+        ref = json.loads(codes)["codes"][0]
+        self.assertNotIn(b"base64", codes)
+        self.gateway.allowed.add(26)
+        other = self.request(path, codes, Authorization="tma " + signed(26))
+        self.assertEqual(other.status, 404)
+        self.assertEqual(json.loads(other.read()), {"code": "AVATAR_MISSING"})
+        self.assertEqual(self.request(path + "/" + ref, auth=False).status, 401)
+        self.assertEqual(self.request(path + "/" + ref).status, 404)
+        self.assertEqual(self.request("/downloads/" + ref + ".jpg", auth=False).status, 401)
+        restored = self.request(path, codes)
+        self.assertEqual(restored.status, 200)
+        self.assertEqual(restored.getheader("Cache-Control"), "no-store")
+        self.assertEqual(json.loads(restored.read()), photos)
+        self.assertFalse(self.gateway.downloads.items)
+        self.assertFalse(self.gateway.scene_files.items)
+        scene = json.loads(SCENE)
+        scene["participants"][0]["avatar"] = ref
+        scene["events"][1]["asset"] = "https://t.me/nft/DiamondRing-1"
+        raw = json.dumps(scene).encode()
+        receipt = self.request("/app/scene-file", raw)
+        self.assertEqual(receipt.status, 201)
+        route = urlsplit(json.loads(receipt.read())["downloadUrl"]).path
+        self.assertEqual(self.request(route, auth=False).read(), raw)
 
     def test_signed_json_backup_retains_original_bytes_even_while_rendering(self):
         with (

@@ -1,12 +1,10 @@
-import base64
-import io
 import json
 from functools import lru_cache
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
-from PIL import Image
 
+from studio.avatar import decode_avatar
 from studio.errors import Problem
 from studio.wire import parse, pointer
 
@@ -36,16 +34,8 @@ def _require_integers(value, path=()):
 
 def _check_avatar(value, index):
     try:
-        header, encoded = value.split(",", 1)
-        raw = base64.b64decode(encoded, validate=True)
-        if len(raw) > 128 * 1024:
-            raise ValueError
-        expected = "JPEG" if header == "data:image/jpeg;base64" else "PNG"
-        with Image.open(io.BytesIO(raw), formats=[expected]) as image:
-            if image.width != image.height or image.width > 512 or getattr(image, "n_frames", 1) != 1:
-                raise ValueError
-            image.load()
-    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        decode_avatar(value)
+    except ValueError as exc:
         raise Problem(
             "BAD_INPUT",
             "Нужен квадратный JPEG или PNG до 512×512 и 128 КиБ.",

@@ -37,7 +37,9 @@ services:
       MINIAPP_BOT_TOKEN: ${MINIAPP_BOT_TOKEN:-}
       MINIAPP_URL: ${MINIAPP_URL:-}
       MINIAPP_USERS: ${MINIAPP_USERS:-}
+      MINIAPP_AVATARS: /var/lib/telegramchat-avatars
     volumes:
+      - avatar-data:/var/lib/telegramchat-avatars
       - type: bind
         source: ${STUDIO_GIFT_DIR:-./.studio/gifts}
         target: /opt/gifts
@@ -62,3 +64,6 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  avatar-data:

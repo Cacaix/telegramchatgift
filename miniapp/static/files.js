@@ -1,6 +1,7 @@
 import { button, el, icon, saveLink } from "./ui.js";
 import { errorText, request, tg } from "./api.js";
 import { portableScene } from "./scene-gifts.js";
+import { compactAvatars } from "./scene-avatars.js";
 
 export const SCENE_LIMIT = 1024 * 1024;
 
@@ -153,8 +154,71 @@ function copyButton(text) {
   return area;
 }
 
-export async function saveScene(scene, telegram, content, gifts) {
+export async function saveScene(scene, telegram, content, gifts, avatarCodes = false) {
   const backup = portableScene(scene, gifts);
+  const hasPhotos = scene.participants.some((p) => p.avatar);
+  if (!telegram || !avatarCodes || !hasPhotos) {
+    if (telegram && hasPhotos)
+      content.append(el("p", "hint", "Короткие коды сейчас недоступны. Фото встроено в JSON."));
+    return showFile(scene, backup, telegram, content, gifts);
+  }
+
+  const short = button("Короткий", "", () => select(true));
+  const full = button("С фото", "", () => select(false));
+  const modes = el("div", "choice", short, full);
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-label", "Как сохранить фото");
+  const description = el("p", "hint");
+  const output = el("div", "stack");
+  content.append(modes, description, output);
+
+  let active;
+  const panels = new Map();
+  async function select(compact) {
+    if (active === compact) return;
+    active = compact;
+    short.setAttribute("aria-pressed", String(compact));
+    full.setAttribute("aria-pressed", String(!compact));
+    description.textContent = compact
+      ? "В JSON будет короткий код. Фото хранится в студии и доступно только с вашего аккаунта Telegram."
+      : "Фото встроено в JSON. Файл можно открыть с другого аккаунта.";
+    if (panels.has(compact)) {
+      output.replaceChildren(panels.get(compact));
+      return;
+    }
+    const panel = el("div", "stack");
+    output.replaceChildren(panel);
+    let file = backup;
+    if (compact) {
+      const status = el("p", "hint", el("span", "spin"), "Сохраняем фото…");
+      status.setAttribute("role", "status");
+      panel.append(status);
+      try {
+        file = await compactAvatars(backup);
+        if (!panel.isConnected) return;
+        panel.replaceChildren();
+      } catch (error) {
+        if (!panel.isConnected) return;
+        const message = el("p", "error", error.message);
+        message.setAttribute("role", "alert");
+        panel.replaceChildren(
+          message,
+          button("Повторить", "secondary", () => {
+            active = null;
+            return select(true);
+          }),
+          button("Сохранить с фото", "primary", () => select(false)),
+        );
+        return;
+      }
+    }
+    await showFile(scene, file, telegram, panel, gifts);
+    if (panel.isConnected) panels.set(compact, panel);
+  }
+  await select(true);
+}
+
+async function showFile(scene, backup, telegram, content, gifts) {
   const text = serializeScene(backup);
   const blob = new Blob([text], { type: "application/json" });
   const bytes = blob.size.toLocaleString("ru-RU");

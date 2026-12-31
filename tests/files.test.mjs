@@ -44,6 +44,7 @@ function mockGateway(t, downloadUrl = link) {
   const calls = [];
   const fetch = t.mock.method(globalThis, "fetch", async (path, options) => {
     calls.push({ path, ...options });
+    if (path === "./app/avatars") return Response.json({ codes: ["av_0123456789abcdef"] });
     if (path === "./app/scene-file")
       return Response.json({ downloadUrl, bytes: options.body.size, expiresIn: 600 }, { status: 201 });
     return Response.json({ ok: true });
@@ -125,6 +126,66 @@ test("saving to Telegram and copying JSON both use editable links without changi
   assert.deepEqual(draft, scene);
   assert.match(content.text, /«asset»/);
   assert.match(content.text, /прежний код/);
+});
+
+test("compact and embedded photo modes keep their own JSON, size and download controls", async (t) => {
+  const { calls } = mockGateway(t);
+  const draft = structuredClone(scene);
+  const photo = "data:image/jpeg;base64," + "AAAA".repeat(1024);
+  draft.participants[0].avatar = photo;
+  const content = new Node();
+  const url = "https://t.me/nft/DiamondRing-1";
+  await saveScene(
+    draft,
+    true,
+    content,
+    new Map([["diamond-ring-silver@1", { kind: "collectible", url }]]),
+    true,
+  );
+  const [modes, description, output] = content.children;
+  assert.match(description.text, /вашего аккаунта/);
+  assert.deepEqual(
+    calls.map((c) => c.path),
+    ["./app/avatars", "./app/scene-file"],
+  );
+  assert.deepEqual(JSON.parse(calls[0].body), { photos: [photo] });
+  const compact = JSON.parse(await calls[1].body.text());
+  assert.equal(compact.participants[0].avatar, "av_0123456789abcdef");
+  assert.equal(compact.events[1].asset, url);
+  const shortPanel = output.children[0];
+  assert.ok(shortPanel.children[1].replacement.find("Скачать JSON"));
+  assert.ok(shortPanel.children[1].replacement.find("Получить в чате с ботом"));
+  await modes.find("С фото").click();
+  assert.match(description.text, /встроено/);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].path, "./app/scene-file");
+  const full = JSON.parse(await calls[2].body.text());
+  assert.equal(full.participants[0].avatar, photo);
+  assert.equal(full.events[1].asset, url);
+  assert.ok(calls[1].body.size < calls[2].body.size);
+  assert.notEqual(shortPanel, output.children[0]);
+  await modes.find("Короткий").click();
+  assert.equal(output.children[0], shortPanel);
+  assert.equal(calls.length, 3);
+  assert.equal(draft.participants[0].avatar, photo);
+});
+
+test("photo service failure offers an explicit portable backup and never saves a broken code", async (t) => {
+  const { calls, fetch } = mockGateway(t);
+  fetch.mock.mockImplementationOnce(async () => Response.json({ code: "AVATAR_LIMIT" }, { status: 409 }));
+  const draft = structuredClone(scene);
+  draft.participants[1].avatar = "data:image/png;base64,AAAA";
+  const content = new Node();
+  await saveScene(draft, true, content, null, true);
+  assert.match(content.text, /Хранилище фото заполнено/);
+  assert.equal(calls.length, 0);
+  await content.children[2].children[0].find("Сохранить с фото").click();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(await calls[0].body.text()), draft);
+  const legacy = new Node();
+  await saveScene(draft, true, legacy, null, false);
+  assert.deepEqual(JSON.parse(await calls[1].body.text()), draft);
+  assert.doesNotMatch(legacy.text, /Короткий/);
 });
 
 test("old clients and failing native download dialogs open a browser link", () => {
